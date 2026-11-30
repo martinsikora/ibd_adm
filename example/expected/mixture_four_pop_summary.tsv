@@ -1,5 +1,9 @@
-method	source	realized_mean	estimate_mean	estimate_sd_between_individuals
-bayesian	S1	0.6	0.638	0.053
-bayesian	S2	0.4	0.36	0.054
-nnls	S1	0.6	0.626	0.05
-nnls	S2	0.4	0.371	0.051
+palette_scale	method	source	realized_mean	estimate_mean	estimate_sd_between_individuals
+raw	bayesian	S1	0.6	0.625	0.054
+raw	bayesian	S2	0.4	0.373	0.055
+raw	nnls	S1	0.6	0.614	0.051
+raw	nnls	S2	0.4	0.384	0.052
+normalized	bayesian	S1	0.6	0.638	0.053
+normalized	bayesian	S2	0.4	0.36	0.054
+normalized	nnls	S1	0.6	0.626	0.05
+normalized	nnls	S2	0.4	0.371	0.051

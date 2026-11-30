@@ -1,27 +1,32 @@
 # 7. Variants to try
 
-Each variant changes one setting. The outputs are shipped in `example/results/variants/`. The raw-palette variant overwrites the
-mixture results, so run it in a copy of the repository; the missing-source variant only adds an output directory. The `deep_split` variant is on [page 2](2-clustering.md).
+Each variant changes one setting. The outputs are shipped in `example/results/variants/`. The file names carry the palette scale, so the
+normalized variant adds files next to the raw ones (run it in a copy of the repository to keep your results separate); the missing-source
+variant only adds an output directory. The `deep_split` variant is on [page 2](2-clustering.md).
 
 
-## Raw palettes
+## Normalized palettes, and both scales
 
 ```bash
-cp -r . ../ibd_adm_raw && cd ../ibd_adm_raw && snakemake --cores 8 --configfile example/variants/raw.yml
+cp -r . ../ibd_adm_normalized && cd ../ibd_adm_normalized && snakemake --cores 8 --configfile example/variants/normalized.yml
 ```
 
-`mixture.palette_scale: raw` fits source palettes in cM (the target up to a free scale) instead of normalizing each palette to sum 1,
-which reduces the over-credit of the source with more IBD per individual:
+`mixture.palette_scale: normalized` divides every palette by its total instead of fitting the source palettes in cM (the default, `raw`). It
+weights a source by its ancestry share times its total IBD per individual, which over-credits the source with more IBD per individual (S1):
 
 | X individuals, mean | S1 | S2 |
 |---|---|---|
 | realized | 0.600 | 0.400 |
-| Bayesian, normalized | 0.638 | 0.360 |
 | Bayesian, raw | 0.625 | 0.373 |
-| NNLS, normalized | 0.626 | 0.371 |
+| Bayesian, normalized | 0.638 | 0.360 |
 | NNLS, raw | 0.614 | 0.384 |
+| NNLS, normalized | 0.626 | 0.371 |
 
-Use `raw` only with sources of comparable total sharing ([`docs/DIAGNOSTICS.md`](../DIAGNOSTICS.md#palette-scale)).
+Every fit has its own files, named by scale (`example_dataset.mixmodel_bayesian_normalized.tsv`, next to `..._raw.tsv`), with its own plots and
+diagnostics (`target_R_flags_normalized.tsv`, `residual_diagnostic_normalized.*`). `example/variants/both_scales.yml` fits both scales for both
+estimators in one run; the setting can also differ by estimator, for example `palette_scale: {nnls: [raw, normalized], bayesian: raw}`
+([`docs/CONFIGURATION.md`](../CONFIGURATION.md#palette-scale-per-estimator-mixturepalette_scale)). Use `raw` only with sources of comparable total sharing
+([`docs/DIAGNOSTICS.md`](../DIAGNOSTICS.md#palette-scale)).
 
 
 ## A missing source
@@ -34,15 +39,15 @@ The mixture file `mixture_noS2.tsv` is `mixture_four_pop.tsv` without the S2 ind
 the S2 cluster stays in the donor palette. This is what a real analysis looks like when an ancestry is missing from the
 source set. Outputs go to `mixmodel/noS2/`.
 
-- **The weight lands on the nearest source.** X gets 0.998 on S1 (Bayesian; NNLS 0.933), against 0.600 with S2 present.
+- **The weight lands on the nearest source.** X gets 0.997 on S1 (Bayesian; NNLS 0.985), against 0.600 with S2 present.
   The proportion looks confident and is wrong.
-- **The residual shows it.** `res_norm_ex_self` of the X individuals rises from 0.0096 to 0.2179, 23 times.
+- **The residual shows it.** `res_norm_ex_self` of the X individuals rises from 0.0097 to 0.2181, 22 times.
 - **The residual diagnostic names the missing source.** In `cluster_residuals.tsv` the X cluster (C7) has `miss_pop` = C4
-  (the S2 cluster) with `miss_score` 0.74: the leftover correlates with the S2 palette.
+  (the S2 cluster) with `miss_score` 0.73: the leftover correlates with the S2 palette.
 
 | pop_id | res_norm | top_source | top_p | miss_pop | miss_score |
 |---|---|---|---|---|---|
-| C7 | 0.1308 | C6 | 0.998 | C4 | 0.74 |
+| C7 | 0.1309 | C6 | 0.997 | C4 | 0.73 |
 
 Judge a missing source on the residual, not on the proportion; then add the suspected population to the sources and check that the
 residual falls.

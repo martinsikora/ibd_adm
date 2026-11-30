@@ -1,0 +1,6 @@
+# Fit every estimator on both palette scales (raw and normalized) in one run; the files are named by scale
+# (mixmodel_nnls_raw.tsv, mixmodel_nnls_normalized.tsv, mixmodel_bayesian_raw.tsv, ...). A mapping can also give the
+# estimators different scales, e.g. {nnls: [raw, normalized], bayesian: raw}.
+#   snakemake --cores 8 --configfile example/variants/both_scales.yml
+mixture:
+  palette_scale: {nnls: [raw, normalized], bayesian: [raw, normalized]}

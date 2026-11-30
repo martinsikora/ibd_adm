@@ -55,6 +55,12 @@ CLUSTER_CL_SIZE = int(config.get("clustering", {}).get("cl_size", 3))
 CLUSTER_DEEP_SPLIT = int(config.get("clustering", {}).get("deep_split", 3))
 CLUSTER_KNN = int(config.get("clustering", {}).get("knn", 7))
 CLUSTER_DEFAULT_PANEL = config.get("clustering", {}).get("default_panel", "default")
+# Cluster-quality diagnostics (purely additive: they read existing outputs and
+# write new files). The two silhouettes are on by default; the panel-relative
+# source diagnostics are off by default. See docs/CONFIGURATION.md.
+CLUSTER_SILHOUETTE = bool(config.get("clustering", {}).get("silhouette", True))
+TVD_SILHOUETTE = bool(config.get("aggregation", {}).get("tvd_silhouette", True))
+SOURCE_DIAGNOSTICS = bool(config.get("mixture", {}).get("source_diagnostics", False))
 
 # ---- base / gate height: there is exactly ONE default clustering panel -----
 # base_height and gate_height must both be set. Equal -> the panel is a plain
@@ -339,6 +345,12 @@ CUSTOM_PANELS_WITH_COLOR = [
     if os.path.exists(os.path.join(PANELS_CFG_DIR, p, "color_map.tsv"))
 ]
 
+if SOURCE_DIAGNOSTICS and not ENABLE_DEFAULT_PIPELINE:
+    raise ValueError(
+        "mixture.source_diagnostics needs the cached clustering distance matrix: "
+        "set clustering.enabled: true or mixture.source_diagnostics: false"
+    )
+
 MIX_DIAG_DISTAL_QUANTILE = float(
     config.get("mixture", {}).get("diag_distal_quantile", 0.5)
 )
@@ -435,11 +447,63 @@ MIX_LOCAL_MOVE_PROB = float(config.get("mixture", {}).get("local_move_prob", 1.0
 MIX_MEAN_ACTIVE_SOURCES = float(config.get("mixture", {}).get("mean_active_sources", 6.0))
 MIX_ACTIVE_EPS = float(config.get("mixture", {}).get("active_eps", 1e-4))
 MIX_HYBRID_ACTIVE_SEARCH = int(config.get("mixture", {}).get("hybrid_active_search", 1))
-MIX_PALETTE_SCALE = str(config.get("mixture", {}).get("palette_scale", "normalized"))
-if MIX_PALETTE_SCALE not in ("raw", "normalized"):
-    raise ValueError("mixture.palette_scale must be raw or normalized")
-if MIX_PALETTE_SCALE == "raw" and MIX_CV != "none":
-    raise ValueError("mixture.cv needs mixture.palette_scale: normalized (chromosome hold-out is not implemented for the raw palette scale)")
+## Palette scale per estimator. `palette_scale` is a string ("raw" or "normalized": every method
+## that is run) or a mapping method -> string or list of scales; a method missing from the mapping
+## takes MIX_DEFAULT_SCALE. The parsed form is {method: [scales]} for the methods in MIX_METHODS,
+## and every (method, scale) pair is a separate fit with its own output files.
+MIX_SCALES = ("raw", "normalized")
+MIX_DEFAULT_SCALE = "raw"
+MIX_PALETTE_SCALE = config.get("mixture", {}).get("palette_scale")
+
+
+def parse_palette_scale(value, where):
+    """`palette_scale` setting -> {method: [scales]} for each method in MIX_METHODS (scales in
+    the fixed order raw, normalized). `where` names the setting in error messages."""
+    form = (
+        f"{where}.palette_scale must be 'raw' or 'normalized' (applies to every method), or a "
+        "mapping of nnls/bayesian to 'raw', 'normalized' or a list of both, "
+        "e.g. {nnls: [raw, normalized], bayesian: raw}"
+    )
+    if value is None:
+        value = MIX_DEFAULT_SCALE
+    if isinstance(value, str):
+        if value not in MIX_SCALES:
+            raise ValueError(f"{form}; got {value!r}")
+        spec = {m: [value] for m in MIX_METHODS}
+    elif isinstance(value, dict):
+        bad = sorted(str(k) for k in value if k not in _allowed_mix_methods)
+        if bad:
+            raise ValueError(f"{where}.palette_scale: unknown method(s) {', '.join(bad)}; allowed: nnls, bayesian")
+        spec = {}
+        for m in MIX_METHODS:
+            v = value.get(m)
+            if v is None:
+                v = MIX_DEFAULT_SCALE
+            lst = [v] if isinstance(v, str) else v
+            if not isinstance(lst, list) or not 1 <= len(lst) <= 2 or any(not isinstance(x, str) for x in lst):
+                raise ValueError(f"{where}.palette_scale.{m} must be 'raw', 'normalized' or a list of one or two of them; got {v!r}")
+            wrong = [x for x in lst if x not in MIX_SCALES]
+            if wrong:
+                raise ValueError(f"{where}.palette_scale.{m}: unknown scale {wrong[0]!r}; allowed: raw, normalized")
+            if len(set(lst)) != len(lst):
+                raise ValueError(f"{where}.palette_scale.{m}: scale listed twice: {lst}")
+            spec[m] = [x for x in MIX_SCALES if x in lst]
+    else:
+        raise ValueError(f"{form}; got {value!r}")
+    return spec
+
+
+def check_cv_scales(cv, scales, where):
+    """mixture.cv is implemented for the NNLS fit on the normalized palette scale only."""
+    if cv != "none" and "normalized" not in scales.get("nnls", []):
+        raise ValueError(
+            f"{where}: cv is set to {cv!r}, but chromosome hold-out CV runs only on the NNLS fit "
+            "with palette scale 'normalized' and that fit is not requested. Add normalized to "
+            "palette_scale for nnls (and nnls to mixture.method), or set cv: none"
+        )
+
+
+check_cv_scales(MIX_CV, parse_palette_scale(MIX_PALETTE_SCALE, "mixture"), "mixture")
 MIX_TWO_STAGE_SE = bool(config.get("mixture", {}).get("two_stage_se", False))
 MIX_GENOME_LENGTH_CM = float(config.get("mixture", {}).get("genome_length_cm", 3500))
 if MIX_TWO_STAGE_SE and MIX_GENOME_LENGTH_CM <= 0:
@@ -457,7 +521,7 @@ MIX_ACTIVE_SEARCH_JUMP_PROB = float(config.get("mixture", {}).get("active_search
 ## marker_file, diagnostics, auto_*) stays global because it decides which outputs
 ## exist or how they are summarised.
 _MIX_FIT_KEYS = {
-    "palette_scale": (str, MIX_PALETTE_SCALE),
+    "palette_scale": (lambda v: v, MIX_PALETTE_SCALE),
     "seed": (int, MIX_SEED),
     "cv": (str, MIX_CV),
     "mcmc_iter": (lambda v: v, MIX_MCMC_ITER),
@@ -499,10 +563,10 @@ def mix_fit(panel):
             raise ValueError(f"{where}: mixture key(s) {', '.join(map(str, unknown))} cannot be set per panel; "
                              f"allowed: {', '.join(_MIX_FIT_KEYS)}")
         out = {k: (conv(block[k]) if k in block else glob) for k, (conv, glob) in _MIX_FIT_KEYS.items()}
-        if out["palette_scale"] not in ("raw", "normalized"):
-            raise ValueError(f"{where}: mixture.palette_scale must be raw or normalized")
-        if out["palette_scale"] == "raw" and out["cv"] != "none":
-            raise ValueError(f"{where}: mixture.cv needs palette_scale: normalized (chromosome hold-out is not implemented for the raw palette scale)")
+        if out["palette_scale"] is None:
+            out["palette_scale"] = MIX_PALETTE_SCALE
+        out["palette_scale"] = parse_palette_scale(out["palette_scale"], f"{where}: mixture")
+        check_cv_scales(out["cv"], out["palette_scale"], f"{where}: mixture")
         if out["two_stage_se"] and out["genome_length_cm"] <= 0:
             raise ValueError(f"{where}: mixture.genome_length_cm must be > 0 when two_stage_se is true")
         out["se_genome_length_cm"] = out["genome_length_cm"] if out["two_stage_se"] else 0.0

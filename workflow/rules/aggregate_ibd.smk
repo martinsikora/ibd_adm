@@ -88,10 +88,51 @@ if CUSTOM_PANELS_WITH_COLOR:
         )
     )
 
+# TVD silhouette: per individual and per population, for every panel that has
+# aggregated tables (the generated clustering panel and all custom panels). The
+# per-individual sharing matrix (`ibd_pop_indiv_cM.rds`) is also an output of
+# the rule; source_diagnostics reads it, so enabling those pulls the rule in
+# even with aggregation.tvd_silhouette: false.
+def tvd_sil_files(tables_dir):
+    return [
+        f"{tables_dir}/{PREFIX}.ibd_pop_tvd_silhouette.tsv",
+        f"{tables_dir}/{PREFIX}.ibd_pop_tvd_silhouette_summary.tsv",
+    ]
+
+
+AGG_TVD_SIL_OUTPUTS = []
+if TVD_SILHOUETTE:
+    if ENABLE_DEFAULT_PIPELINE:
+        for _height in CLUSTER_HEIGHTS:
+            AGG_TVD_SIL_OUTPUTS += tvd_sil_files(f"{cluster_agg_dir(_height)}/tables")
+    for _panel in CUSTOM_PANELS:
+        AGG_TVD_SIL_OUTPUTS += tvd_sil_files(f"{panel_agg_dir(_panel)}/tables")
+
+# Distance silhouette on the panel's own population labels (pop_id), from the cached
+# clustering distance matrix: for every panel, the default clustering panel included
+# (its pop_id is the cluster label, but `unassigned` is a population there unless
+# excluded by the panel options, and the pop options apply). Governed by
+# clustering.silhouette; needs the distance matrix, so only with clustering enabled.
+def dist_sil_files(tables_dir):
+    return [
+        f"{tables_dir}/{PREFIX}.ibd_pop_dist_silhouette.tsv",
+        f"{tables_dir}/{PREFIX}.ibd_pop_dist_silhouette_summary.tsv",
+    ]
+
+
+AGG_DIST_SIL_OUTPUTS = []
+if ENABLE_DEFAULT_PIPELINE and CLUSTER_SILHOUETTE:
+    for _height in CLUSTER_HEIGHTS:
+        AGG_DIST_SIL_OUTPUTS += dist_sil_files(f"{cluster_agg_dir(_height)}/tables")
+    for _panel in CUSTOM_PANELS:
+        AGG_DIST_SIL_OUTPUTS += dist_sil_files(f"{panel_agg_dir(_panel)}/tables")
+
 AGG_OUTPUTS = (
     DEFAULT_AGG_PANELS
     + AGG_IBD_POP
     + AGG_TVD_OUTPUTS
+    + AGG_TVD_SIL_OUTPUTS
+    + AGG_DIST_SIL_OUTPUTS
     + DEFAULT_COLOR_MAPS
     + DEFAULT_TVD_PLOTS
 )
@@ -264,4 +305,122 @@ if CUSTOM_PANELS_WITH_COLOR:
             """
             mkdir -p {PANELS_DIR}/{wildcards.panel}/aggregation/plots
             Rscript workflow/scripts/r/tvd_plot.R -i {input.tsv} -c {input.color_file} -p {output.pdf} -m {output.pdf_hm}
+            """
+
+
+# Silhouette of every individual of a panel on the TVD profiles of the panel's
+# populations (tvd_silhouette.R). Same panel file and pop options as the TVD
+# matrix, so its members are the samples the TVD profiles are built from. The
+# ibd_pop tables are streamed one chromosome at a time into an individual x
+# donor-population matrix (15.5k x 1.1k doubles = 140 MB at production size).
+if ENABLE_DEFAULT_PIPELINE and (TVD_SILHOUETTE or SOURCE_DIAGNOSTICS):
+    rule tvd_silhouette_default:
+        input:
+            ibd_files=lambda wc: expand(
+                f"{cluster_agg_dir('{height}')}/tables/{{chrom}}.{PREFIX}.ibd_pop.tsv.gz",
+                height=wc.height,
+                chrom=CHROMS,
+            ),
+            sample_file=lambda wc: agg_sample_file("default", wc.height),
+        output:
+            ind=f"{cluster_agg_dir('{height}')}/tables/{PREFIX}.ibd_pop_tvd_silhouette.tsv",
+            summary=f"{cluster_agg_dir('{height}')}/tables/{PREFIX}.ibd_pop_tvd_silhouette_summary.tsv",
+            palette=f"{cluster_agg_dir('{height}')}/tables/{PREFIX}.ibd_pop_indiv_cM.rds",
+        params:
+            pop_flags=full_cluster_pop_flags("default"),
+        threads:
+            4
+        resources:
+            mem_mb=16000,
+            runtime=240,
+        priority:
+            75
+        shell:
+            """
+            mkdir -p $(dirname {output.ind})
+            Rscript workflow/scripts/r/tvd_silhouette.R -s {input.sample_file} {params.pop_flags} \
+            --out_ind {output.ind} --out_pop {output.summary} --out_palette {output.palette} \
+            -t {threads} {input.ibd_files}
+            """
+
+if CUSTOM_PANELS and (TVD_SILHOUETTE or SOURCE_DIAGNOSTICS):
+    rule tvd_silhouette_custom:
+        wildcard_constraints:
+            panel="|".join(CUSTOM_PANELS)
+        input:
+            ibd_files=lambda wc: expand(
+                f"{panel_agg_dir('{panel}')}/tables/{{chrom}}.{PREFIX}.ibd_pop.tsv.gz",
+                panel=wc.panel,
+                chrom=CHROMS,
+            ),
+            sample_file=lambda wc: agg_sample_file(wc.panel, "custom"),
+        output:
+            ind=f"{panel_agg_dir('{panel}')}/tables/{PREFIX}.ibd_pop_tvd_silhouette.tsv",
+            summary=f"{panel_agg_dir('{panel}')}/tables/{PREFIX}.ibd_pop_tvd_silhouette_summary.tsv",
+            palette=f"{panel_agg_dir('{panel}')}/tables/{PREFIX}.ibd_pop_indiv_cM.rds",
+        params:
+            pop_flags=lambda wc: full_cluster_pop_flags(wc.panel),
+        threads:
+            4
+        resources:
+            mem_mb=16000,
+            runtime=240,
+        priority:
+            75
+        shell:
+            """
+            mkdir -p {PANELS_DIR}/{wildcards.panel}/aggregation/tables
+            Rscript workflow/scripts/r/tvd_silhouette.R -s {input.sample_file} {params.pop_flags} \
+            --out_ind {output.ind} --out_pop {output.summary} --out_palette {output.palette} \
+            -t {threads} {input.ibd_files}
+            """
+
+
+# Distance silhouette of every individual of a panel on the panel's pop_id labels
+# (panel_dist_silhouette.R); same panel file and pop options as the TVD matrix.
+# Reads m_d once (3.1 GB at 19,673 individuals).
+if ENABLE_DEFAULT_PIPELINE and CLUSTER_SILHOUETTE:
+    rule dist_silhouette_default:
+        input:
+            sample_file=lambda wc: agg_sample_file("default", wc.height),
+            dist=CLUSTER_MD_RDS,
+        output:
+            ind=f"{cluster_agg_dir('{height}')}/tables/{PREFIX}.ibd_pop_dist_silhouette.tsv",
+            summary=f"{cluster_agg_dir('{height}')}/tables/{PREFIX}.ibd_pop_dist_silhouette_summary.tsv",
+        params:
+            pop_flags=full_cluster_pop_flags("default"),
+        resources:
+            mem_mb=12000,
+            runtime=60,
+        priority:
+            75
+        shell:
+            """
+            mkdir -p $(dirname {output.ind})
+            Rscript workflow/scripts/r/panel_dist_silhouette.R -s {input.sample_file} {params.pop_flags} \
+            --dist {input.dist} --out_ind {output.ind} --out_pop {output.summary}
+            """
+
+if CUSTOM_PANELS and ENABLE_DEFAULT_PIPELINE and CLUSTER_SILHOUETTE:
+    rule dist_silhouette_custom:
+        wildcard_constraints:
+            panel="|".join(CUSTOM_PANELS)
+        input:
+            sample_file=lambda wc: agg_sample_file(wc.panel, "custom"),
+            dist=CLUSTER_MD_RDS,
+        output:
+            ind=f"{panel_agg_dir('{panel}')}/tables/{PREFIX}.ibd_pop_dist_silhouette.tsv",
+            summary=f"{panel_agg_dir('{panel}')}/tables/{PREFIX}.ibd_pop_dist_silhouette_summary.tsv",
+        params:
+            pop_flags=lambda wc: full_cluster_pop_flags(wc.panel),
+        resources:
+            mem_mb=12000,
+            runtime=60,
+        priority:
+            75
+        shell:
+            """
+            mkdir -p {PANELS_DIR}/{wildcards.panel}/aggregation/tables
+            Rscript workflow/scripts/r/panel_dist_silhouette.R -s {input.sample_file} {params.pop_flags} \
+            --dist {input.dist} --out_ind {output.ind} --out_pop {output.summary}
             """

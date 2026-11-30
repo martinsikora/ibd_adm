@@ -40,18 +40,22 @@ Precomputed IBD segments ({chrom}...ibd.gz)  +  config/individuals.tsv
       │             length/LOD filter, subtract mask, sum total IBD per pair
       │
  3. cluster_ibd     build_feature_matrix → distance_matrix → hclust
-      │                 → cut_tree → plot_clusters
+      │                 → cut_tree → plot_clusters (+ cluster_silhouette)
       │             sample×sample IBD matrix → distance → hierarchical clustering
       │             → adaptive tree cut (one default panel) → cluster labels
+      │             (+ per-individual / per-cluster silhouette, on by default)
       │
  4. aggregate_ibd   make_default_agg_panel → aggregate_ibd → tvd
-      │                 → default_color_map → tvd_plot
+      │                 → default_color_map → tvd_plot (+ tvd_silhouette,
+      │                                              dist_silhouette)
       │             per-population IBD sharing, TVD matrix, colour/shape map
+      │             (+ per-individual / per-population TVD and distance silhouette, on by default)
       │
       ├─ 5. mixmodel_ibd   make_mix_sample_map → make_default_mixture_auto
       │                        → run_models (nnls + bayesian)
       │                        → plot_mixmodel / grid / source_legend
       │                        → residual_profiles → residual_diagnostic
+      │                        (+ source_diagnostics, off by default)
       │                    per-target ancestry proportions + SE/ESS/Rhat, barplots
       │
       ├─ 6. pca_ibd        pca (+ pca projected onto source populations)
@@ -79,7 +83,7 @@ mixture of **source**-population profiles. Two estimators are available
   proposal scaling and an active-source search (spike-and-slab over the source
   palette). It reports acceptance rate, ESS and R-hat.
 
-`mixture.palette_scale` sets how palettes are scaled before fitting. With `normalized` (default), each palette is divided by its total, so it holds the proportion of an individual's IBD shared with each donor population; a source that carries more total IBD per individual is then slightly over-credited, which can bias the estimates. With `raw`, the sources are mean per-individual palettes in cM, the target is fitted up to a free scale, and the weights are normalized afterwards. `raw` can re-estimate proportions when the sources differ strongly in total IBD, but only for sources of comparable total sharing: a single low-sharing source can take any weight (see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md#palette-scale)).
+`mixture.palette_scale` sets how palettes are scaled before fitting, separately for each estimator. With `raw` (default), the sources are mean per-individual palettes in cM, the target is fitted up to a free scale, and the weights are normalized afterwards. `raw` re-estimates proportions without the bias of the `normalized` scale, but **only for sources of comparable total sharing: a single low-sharing source can take any weight** (see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md#palette-scale)). With `normalized`, each palette is divided by its total, so it holds the proportion of an individual's IBD shared with each donor population; a source that carries more total IBD per individual is then slightly over-credited, which can bias the estimates. The setting is a string (every method that is run) or a mapping with one scale or a list of both per method, for example `palette_scale: {nnls: [raw, normalized], bayesian: raw}`; each (method, scale) pair is a separate fit, and the scale is always part of the file names (`mixmodel_nnls_raw.tsv`, `mixmodel_bayesian_normalized.tsv`, ...). Results made with older versions can be renamed without refitting, see [docs/CONFIGURATION.md](docs/CONFIGURATION.md#adopting-results-made-before-the-scale-was-in-the-file-names).
 
 Custom mixture model sets are defined using a `mixture_<set>.tsv` file assigning individuals as sources (`group == source`) or targets (`group == target`). Alternatively, the workflow also implements automatically created sets for the clustering panels (not custom panels), using the TVD / neighbour-joining tree (`mixture_auto`, controlled by
 the `mixture.auto_source_*` knobs).
@@ -87,14 +91,15 @@ the `mixture.auto_source_*` knobs).
 Diagnostics:
 
 - A residual diagnostic flags source populations that act as poor proxies and names
-  the unused population they stand in for. It runs whenever `bayesian` is enabled;
-  `source_flags.tsv` also needs `nnls`, as it reports the disagreement between the
-  two estimators.
+  the unused population they stand in for. It runs whenever `bayesian` is enabled, once
+  for every scale with a Bayesian fit (`residual_diagnostic_<scale>.*`);
+  `source_flags.tsv` also needs `nnls` on the same scale, as it reports the disagreement
+  between the two estimators.
 - `res_norm_ex_self` is the residual excluding the target's own cluster, the
   statistic to compare across targets.
-- Sources are screened for an R scale offset (`source_R_flags.tsv`): R is the mean total IBD per individual that a source emits into the donor panel, and sources whose R is far from the panel median can show deflated (low R) or inflated (high R) weights. A per-target risk tier (`target_R_flags.tsv`) shows how much each estimate rests on such sources.
-- NNLS fits can be evaluated by chromosome hold-out CV (`mixture.cv`, only with
-  `palette_scale: normalized`).
+- Sources are screened for an R scale offset (`source_R_flags.tsv`): R is the mean total IBD per individual that a source emits into the donor panel, and sources whose R is far from the panel median can show deflated (low R) or inflated (high R) weights. A per-target risk tier (`target_R_flags_<scale>.tsv`, one per Bayesian scale) shows how much each estimate rests on such sources.
+- The NNLS fit on normalized palettes can be evaluated by chromosome hold-out CV (`mixture.cv`;
+  the config needs `normalized` in the `nnls` list of `palette_scale`).
 
 More detailed descriptions of configuration and output columns can be found in
 [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#mixture-output-tables) and the
@@ -164,7 +169,7 @@ A custom panel is defined by setting up a folder `config/panels/<panel>/` listed
 | `aggregate.tsv`      | `sample_id, pop_id, group`       | maps samples to populations. `pop_id` is the chosen label, one per population or cluster; set it to `exclude` to drop a sample. `group == donor_recipient` marks the individuals that define the populations (typically the well-clustered, unrelated core) and are included in the palette of their `pop_id`. `group == recipient` individuals (relatives, lower-quality samples, anything assigned to a cluster afterwards) do not contribute to the palettes, but still receive one against the populations of all `donor_recipient` individuals. |
 | `color_map.tsv`      | `pop_id, color, fill, shape`     | plotting colours/shapes; its `pop_id` set should match `aggregate.tsv`. Optional; without it the panel gets mixture tables only (no TVD matrix or plots, PCA or mixture plots). |
 | `mixture_<set>.tsv`  | `sample_id, group`               | defines one mixture model set named `<set>`; `group` ∈ `{target, source}`. Multiple set files can be defined per panel. |
-| `panel.yml`          | `include_recipient_only_pops`, `include_pops`, `exclude_pops`, `mixture:` | optional per-panel settings. The three pop options treat recipient-only populations (for example single-individual clusters, recipient-only by design as they can't provide within-cluster sharing) as full clusters in the TVD tree and plots and drop catch-all bins such as `unassigned`; they replace the panel's entry in `aggregation.full_cluster_pop_overrides`. The `mixture:` block overrides how models are fitted for this panel (for example `palette_scale`, `mean_active_sources`, `seed`), merged over the global `mixture.*` values. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md). |
+| `panel.yml`          | `include_recipient_only_pops`, `include_pops`, `exclude_pops`, `mixture:` | optional per-panel settings. The three pop options treat recipient-only populations (for example single-individual clusters, recipient-only by design as they can't provide within-cluster sharing) as full clusters in the TVD tree and plots and drop catch-all bins such as `unassigned`; they replace the panel's entry in `aggregation.full_cluster_pop_overrides`. The `mixture:` block overrides how models are fitted for this panel (for example `palette_scale` as a string or a per-method mapping, `mean_active_sources`, `seed`), merged over the global `mixture.*` values. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md). |
 
 When genetic clustering is enabled, a panel based on the clustering results is automatically created with name based on clustering setting configuration. In this scenario, automatically generated `aggregate.tsv` / `color_map.tsv` files with the clustering results as populations will be created, using `cluster_full` individuals as `donor_recipient` and `cluster_min_dist` as `recipient`. Additionally, an automatic mixture set named `auto` is also generated (sources auto-selected from the TVD tree) and run when `mixture.enabled` is true; add
 `config/panels/default/mixture_<set>.tsv` to additionally define named sets by hand (`default` is the folder for hand-defined sets for the auto-generated clustering panels).
@@ -181,12 +186,19 @@ results/
   ibd_tot/tables/                    # masked per-pair total IBD
   cluster_cache/<tag>/               # shared clustering intermediates (.rds)
   panels/<panel>/
-    clustering/                      # cluster assignments + dendrogram/heatmap
-    aggregation/{tables,plots,panels}/   # ibd_pop.tsv.gz, TVD matrix, colour map
-    mixmodel/<set>/{tables,plots,diagnostics}/   # model estimates, barplots, flags
+    clustering/                      # cluster assignments + dendrogram/heatmap, clusters_silhouette/_quality.tsv
+    aggregation/{tables,plots,panels}/   # ibd_pop.tsv.gz, TVD matrix, TVD silhouette, colour map
+    mixmodel/<set>/{tables,plots,diagnostics}/   # model estimates, barplots, flags, source_diagnostics.tsv (opt-in)
     pca/<set>/{tables,plots}/        # PCA tables + plots
     ibd_window_peaks/{tables,plots}/ # (when enabled)
 ```
+
+The silhouette tables (`clusters_silhouette.tsv`, `clusters_quality.tsv`, `ibd_pop_tvd_silhouette.tsv`,
+`ibd_pop_dist_silhouette.tsv`,
+`source_diagnostics.tsv` and their summaries) are cluster-quality diagnostics, described in
+[`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md#cluster-quality-diagnostics). The first two groups are written by default
+(`clustering.silhouette` covers the cluster and panel distance silhouettes, `aggregation.tvd_silhouette` the TVD one); the source diagnostics are opt-in
+(`mixture.source_diagnostics`). Nothing in the workflow reads them.
 
 `<panel>` is a generated clustering panel (`cluster_h<height>_<tag>`) or a custom
 panel name. `<tag>` encodes the distance, transform and agglomeration settings

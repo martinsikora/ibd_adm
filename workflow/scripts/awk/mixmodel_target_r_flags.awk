@@ -11,7 +11,7 @@
 # proportion, and no per-source correction was found that generalises across cohorts.
 # Raw p is reported alongside for reference.
 #
-# With -v PSCALE=raw (mixture.palette_scale: raw) p is already free of R, so it is not divided
+# With -v PSCALE=raw (the palette scale of the fit whose table is read) p is already free of R, so it is not divided
 # by R again (q = p). Only sources whose R is EMPTY (default 100) times below the panel median or more are then flagged (SEVERE):
 # with a free scale a source with an almost empty palette adds almost nothing to the fitted
 # palette whatever its weight, so its weight is not determined by the data and can take

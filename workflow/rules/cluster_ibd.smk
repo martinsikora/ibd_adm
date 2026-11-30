@@ -24,6 +24,13 @@ if ENABLE_DEFAULT_PIPELINE:
                 f"{cluster_clust_dir(_height)}/{_panel}."
                 f"{PREFIX}.clusters_heatmap.pdf",
             ]
+            if CLUSTER_SILHOUETTE:
+                CLUSTER_OUTPUTS += [
+                    f"{cluster_clust_dir(_height)}/{_panel}."
+                    f"{PREFIX}.clusters_silhouette.tsv",
+                    f"{cluster_clust_dir(_height)}/{_panel}."
+                    f"{PREFIX}.clusters_quality.tsv",
+                ]
 
 # When GATED_ENABLED, CLUSTER_HEIGHTS is already [CLUSTER_PANEL_HEIGHT] = the
 # composite "{base}g{gate}" string (set in the Snakefile), so the loop above
@@ -181,3 +188,28 @@ if ENABLE_DEFAULT_PIPELINE:
             -s {input.sample_file} --out_cl {output.cl} --out_hm {output.hm} \
             --height {params.height}
             """
+
+    # Stage 4c: silhouette of the final cluster assignment (per height/panel),
+    # from the cached distance matrix. Reads m_d once (3.1 GB at 19,673
+    # individuals) and keeps ~1 GB of working blocks. Switch off with
+    # clustering.silhouette: false.
+    if CLUSTER_SILHOUETTE:
+        rule cluster_silhouette:
+            input:
+                tsv=f"{cluster_clust_dir('{height}')}/{{panel}}.{PREFIX}.clusters.tsv",
+                dist=CLUSTER_MD_RDS,
+            output:
+                ind=f"{cluster_clust_dir('{height}')}/{{panel}}.{PREFIX}.clusters_silhouette.tsv",
+                cl=f"{cluster_clust_dir('{height}')}/{{panel}}.{PREFIX}.clusters_quality.tsv",
+            params:
+                height=lambda wc: wc.height,
+            resources:
+                mem_mb=12000,
+                runtime=60,
+            shell:
+                """
+                mkdir -p $(dirname {output.ind})
+                Rscript workflow/scripts/r/cluster_silhouette.R \
+                --dist {input.dist} --clusters {input.tsv} --height {params.height} \
+                --out_ind {output.ind} --out_cluster {output.cl}
+                """

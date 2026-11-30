@@ -22,31 +22,57 @@ def custom_mix_file(panel, mix_panel):
 # custom_color_file is defined in pca_ibd.smk (included before this file)
 
 
-def mixmodel_tag(method):
-    return f"mixmodel_{method}"
+# Every fit is one (method, scale) pair and has its own files: the scale is always part of the
+# name (mixmodel_nnls_raw, mixmodel_nnls_normalized, mixmodel_bayesian_raw, ...). Which pairs a
+# panel runs comes from mixture.palette_scale (a panel's panel.yml can override it), see mix_fit().
+MIX_METHOD_RE = "nnls|bayesian"
+MIX_SCALE_RE = "raw|normalized"
 
 
-# Residual diagnostic. cluster_residuals and source_sink_by_stratum use the Bayesian
-# fit only, so they are wired whenever bayesian is run. source_flags also reports the
-# NNLS/Bayesian discordance, so it is wired only when both estimators are produced.
+def mixmodel_tag(method, scale):
+    return f"mixmodel_{method}_{scale}"
+
+
+def mix_fit_tags(panel):
+    """The (method, scale) fits of `panel` ("default" or a custom panel's name), method by method."""
+    ps = mix_fit(panel)["palette_scale"]
+    return [(m, s) for m in dict.fromkeys(MIX_METHODS) for s in ps[m]]
+
+
+def mix_diag_scales(panel):
+    """Scales with a Bayesian fit: the residual diagnostic and the target R flags run on each."""
+    return mix_fit(panel)["palette_scale"].get("bayesian", [])
+
+
+def mix_both_scales(panel):
+    """Scales fitted with both estimators: the NNLS-vs-Bayesian source flags exist only there."""
+    ps = mix_fit(panel)["palette_scale"]
+    return [s for s in ps.get("bayesian", []) if s in ps.get("nnls", [])]
+
+
+# Residual diagnostic. cluster_residuals, source_sink_by_stratum and the target R flags use the
+# Bayesian fit only, so they are wired for every scale with a Bayesian fit. The source flags
+# also report the NNLS/Bayesian discordance, so they are wired only for the scales on which
+# both estimators are fitted.
 MIX_DIAG_ENABLED = (
     MIX_ENABLED and bool(MIX_MARKER_FILE) and "bayesian" in set(MIX_METHODS)
 )
-MIX_DIAG_BOTH = MIX_DIAG_ENABLED and "nnls" in set(MIX_METHODS)
 
 
-def mix_diag_prefix(mix_dir, mix_panel):
-    return f"{mix_dir}/{mix_panel}/diagnostics/{PREFIX}.residual_diagnostic"
+def mix_diag_prefix(mix_dir, mix_panel, scale):
+    return f"{mix_dir}/{mix_panel}/diagnostics/{PREFIX}.residual_diagnostic_{scale}"
 
 
-def mixmodel_extra_args(method, panel):
-    """mixmodel_ibd.R options for `method` on `panel` ("default" or a custom panel's name)."""
+def mixmodel_extra_args(method, scale, panel):
+    """mixmodel_ibd.R options for the fit `method` on palette scale `scale` on `panel`
+    ("default" or a custom panel's name)."""
     f = mix_fit(panel)
     args = f"--method {method}"
-    args += f" --palette_scale {f['palette_scale']}"
+    args += f" --palette_scale {scale}"
     if f["seed"] >= 0:
         args += f" --seed {f['seed']}"
-    if method == "nnls" and f["cv"] != "none":
+    # chromosome hold-out CV exists for the NNLS fit on normalized palettes only
+    if method == "nnls" and scale == "normalized" and f["cv"] != "none":
         args += f" --cv {f['cv']}"
     if method == "bayesian":
         args += (
@@ -87,102 +113,71 @@ if MIX_ENABLED and MIX_MARKER_FILE:
         MIX_SAMPLE_MAPS.append(
             f"{panel_mix_dir(_panel)}/sample_map.tsv"
         )
-    MIXMODEL_TABLES = []
-    if ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
-        MIXMODEL_TABLES += expand(
-            f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}.tsv",
-            height=CLUSTER_HEIGHTS,
-            mix_panel=DEFAULT_MIX_PANELS,
-            mix_method=MIX_METHODS,
-        )
-    for _panel, _sets in CUSTOM_MIX_PANELS.items():
-        for _mix in _sets:
-            for _method in MIX_METHODS:
-                MIXMODEL_TABLES.append(
-                    f"{panel_mix_dir(_panel)}/{_mix}/tables/{PREFIX}.{mixmodel_tag(_method)}.tsv"
-                )
 
-    MIXMODEL_PLOTS = []
+    # (mix dir, mix set, panel whose settings apply) of every set that gets fitted
+    _MIX_RUNS = []
     if ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
-        MIXMODEL_PLOTS += (
-            expand(
-                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}.pdf",
-                height=CLUSTER_HEIGHTS,
-                mix_panel=DEFAULT_MIX_PANELS,
-                mix_method=MIX_METHODS,
-            )
-            + expand(
-                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}_grid.pdf",
-                height=CLUSTER_HEIGHTS,
-                mix_panel=DEFAULT_MIX_PANELS,
-                mix_method=MIX_METHODS,
-            )
-            + expand(
-                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}.source_legend.pdf",
-                height=CLUSTER_HEIGHTS,
-                mix_panel=DEFAULT_MIX_PANELS,
-                mix_method=MIX_METHODS,
-            )
-        )
-    for _panel, _sets in CUSTOM_MIX_PANELS.items():
-        if _panel not in CUSTOM_PANELS_WITH_COLOR:
-            continue
-        for _mix in _sets:
-            for _method in MIX_METHODS:
-                MIXMODEL_PLOTS.append(
-                    f"{panel_mix_dir(_panel)}/{_mix}/plots/{PREFIX}.{mixmodel_tag(_method)}.pdf"
-                )
-                MIXMODEL_PLOTS.append(
-                    f"{panel_mix_dir(_panel)}/{_mix}/plots/{PREFIX}.{mixmodel_tag(_method)}_grid.pdf"
-                )
-                MIXMODEL_PLOTS.append(
-                    f"{panel_mix_dir(_panel)}/{_mix}/plots/{PREFIX}.{mixmodel_tag(_method)}.source_legend.pdf"
-                )
+        _MIX_RUNS += [
+            (cluster_mix_dir(h), mp, "default")
+            for h in CLUSTER_HEIGHTS
+            for mp in DEFAULT_MIX_PANELS
+        ]
+    _MIX_RUNS_CUSTOM = [
+        (panel_mix_dir(_panel), _mix, _panel)
+        for _panel, _sets in CUSTOM_MIX_PANELS.items()
+        for _mix in _sets
+    ]
+
+    MIXMODEL_TABLES = [
+        f"{d}/{mp}/tables/{PREFIX}.{mixmodel_tag(m, s)}.tsv"
+        for d, mp, panel in _MIX_RUNS + _MIX_RUNS_CUSTOM
+        for m, s in mix_fit_tags(panel)
+    ]
+
+    MIXMODEL_PLOTS = [
+        f"{d}/{mp}/plots/{PREFIX}.{mixmodel_tag(m, s)}{suffix}.pdf"
+        for d, mp, panel in _MIX_RUNS
+        + [r for r in _MIX_RUNS_CUSTOM if r[2] in CUSTOM_PANELS_WITH_COLOR]
+        for m, s in mix_fit_tags(panel)
+        for suffix in ("", "_grid", ".source_legend")
+    ]
 
     MIXMODEL_DIAG = []
     if MIX_DIAG_ENABLED:
-        _diag_suffixes = ("cluster_residuals", "source_sink_by_stratum")
-        if MIX_DIAG_BOTH:
-            _diag_suffixes += ("source_flags",)
+        for d, mp, panel in _MIX_RUNS + _MIX_RUNS_CUSTOM:
+            _dd = f"{d}/{mp}/diagnostics"
+            for s in mix_diag_scales(panel):
+                for k in ("cluster_residuals", "source_sink_by_stratum"):
+                    MIXMODEL_DIAG.append(f"{_dd}/{PREFIX}.residual_diagnostic_{s}.{k}.tsv")
+                # per-target risk tiers from the source flags and the Bayesian table
+                MIXMODEL_DIAG.append(f"{_dd}/{PREFIX}.target_R_flags_{s}.tsv")
+            for s in mix_both_scales(panel):
+                MIXMODEL_DIAG.append(f"{_dd}/{PREFIX}.residual_diagnostic_{s}.source_flags.tsv")
+            # source-level R scale flag: derived from the profiles alone (no fit, so no scale)
+            MIXMODEL_DIAG.append(f"{_dd}/{PREFIX}.source_R_flags.tsv")
+
+    # panel-relative source diagnostics (mixture.source_diagnostics, off by default)
+    MIXMODEL_SOURCE_DIAG = []
+    if SOURCE_DIAGNOSTICS:
+        _sd = ("source_diagnostics", "source_diagnostics_summary")
         if ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
-            for _s in _diag_suffixes:
-                MIXMODEL_DIAG += expand(
-                    f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic.{_s}.tsv",
+            for _s in _sd:
+                MIXMODEL_SOURCE_DIAG += expand(
+                    f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.{_s}.tsv",
                     height=CLUSTER_HEIGHTS,
                     mix_panel=DEFAULT_MIX_PANELS,
                 )
         for _panel, _sets in CUSTOM_MIX_PANELS.items():
             for _mix in _sets:
-                for _s in _diag_suffixes:
-                    MIXMODEL_DIAG.append(
-                        f"{panel_mix_dir(_panel)}/{_mix}/diagnostics/{PREFIX}.residual_diagnostic.{_s}.tsv"
+                for _s in _sd:
+                    MIXMODEL_SOURCE_DIAG.append(
+                        f"{panel_mix_dir(_panel)}/{_mix}/diagnostics/{PREFIX}.{_s}.tsv"
                     )
-        # source-level R scale flag: derived from the same profiles, no IBD pass
-        if ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
-            MIXMODEL_DIAG += expand(
-                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_R_flags.tsv",
-                height=CLUSTER_HEIGHTS,
-                mix_panel=DEFAULT_MIX_PANELS,
-            )
-        for _panel, _sets in CUSTOM_MIX_PANELS.items():
-            for _mix in _sets:
-                MIXMODEL_DIAG.append(
-                    f"{panel_mix_dir(_panel)}/{_mix}/diagnostics/{PREFIX}.source_R_flags.tsv"
-                )
-        # per-target risk tiers from the source flags and the Bayesian table
-        if ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
-            MIXMODEL_DIAG += expand(
-                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.target_R_flags.tsv",
-                height=CLUSTER_HEIGHTS,
-                mix_panel=DEFAULT_MIX_PANELS,
-            )
-        for _panel, _sets in CUSTOM_MIX_PANELS.items():
-            for _mix in _sets:
-                MIXMODEL_DIAG.append(
-                    f"{panel_mix_dir(_panel)}/{_mix}/diagnostics/{PREFIX}.target_R_flags.tsv"
-                )
 
-    MIXMODEL_OUTPUTS = MIX_SAMPLE_MAPS + MIXMODEL_TABLES + MIXMODEL_PLOTS + MIXMODEL_DIAG
+    MIXMODEL_OUTPUTS = (
+        MIX_SAMPLE_MAPS + MIXMODEL_TABLES + MIXMODEL_PLOTS + MIXMODEL_DIAG
+        + MIXMODEL_SOURCE_DIAG
+    )
 
 
 if MIX_MARKER_FILE and ENABLE_DEFAULT_PIPELINE:
@@ -227,7 +222,8 @@ if MIX_MARKER_FILE and CUSTOM_PANELS:
 if MIX_ENABLED and MIX_MARKER_FILE and ENABLE_DEFAULT_PIPELINE:
     rule run_models_default:
         wildcard_constraints:
-            mix_method="|".join(MIX_METHODS),
+            mix_method=MIX_METHOD_RE,
+            mix_scale=MIX_SCALE_RE,
         input:
             ibd_files=lambda wc: expand(
                 f"{cluster_agg_dir('{height}')}/tables/{{chrom}}.{PREFIX}.ibd_pop.tsv.gz",
@@ -239,13 +235,13 @@ if MIX_ENABLED and MIX_MARKER_FILE and ENABLE_DEFAULT_PIPELINE:
             marker_file=MIX_MARKER_FILE,
             group_file=lambda wc: mix_group_file_default(wc.mix_panel, wc.height),
         output:
-            f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}.tsv"
+            f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.tsv"
         threads:
             MIX_THREADS
         priority:
             90
         params:
-            extra_args=lambda wc: mixmodel_extra_args(wc.mix_method, "default")
+            extra_args=lambda wc: mixmodel_extra_args(wc.mix_method, wc.mix_scale, "default")
         shell:
             """
             mkdir -p $(dirname {output})
@@ -257,7 +253,8 @@ if MIX_ENABLED and MIX_MARKER_FILE and CUSTOM_PANELS:
         wildcard_constraints:
             agg_panel="|".join(CUSTOM_PANELS),
             mix_panel="|".join(CUSTOM_MIX_ALL) if CUSTOM_MIX_ALL else ".*",
-            mix_method="|".join(MIX_METHODS),
+            mix_method=MIX_METHOD_RE,
+            mix_scale=MIX_SCALE_RE,
         input:
             ibd_files=lambda wc: expand(
                 f"{PANELS_DIR}/{{agg_panel}}/aggregation/tables/{{chrom}}.{PREFIX}.ibd_pop.tsv.gz",
@@ -269,7 +266,7 @@ if MIX_ENABLED and MIX_MARKER_FILE and CUSTOM_PANELS:
             marker_file=MIX_MARKER_FILE,
             group_file=lambda wc: custom_mix_file(wc.agg_panel, wc.mix_panel),
         output:
-            f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}.tsv"
+            f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.tsv"
         threads:
             MIX_THREADS
         ## Memory has to be set here rather than in profiles/slurm because it
@@ -291,7 +288,7 @@ if MIX_ENABLED and MIX_MARKER_FILE and CUSTOM_PANELS:
         priority:
             90
         params:
-            extra_args=lambda wc: mixmodel_extra_args(wc.mix_method, wc.agg_panel)
+            extra_args=lambda wc: mixmodel_extra_args(wc.mix_method, wc.mix_scale, wc.agg_panel)
         shell:
             """
             mkdir -p {PANELS_DIR}/{wildcards.agg_panel}/mixmodel/{wildcards.mix_panel}/tables
@@ -337,17 +334,18 @@ if MIX_ENABLED and MIX_MARKER_FILE and ENABLE_DEFAULT_PIPELINE:
 if MIX_ENABLED and MIX_MARKER_FILE and ENABLE_DEFAULT_PIPELINE:
     rule plot_models_default:
         wildcard_constraints:
-            mix_method="|".join(MIX_METHODS),
+            mix_method=MIX_METHOD_RE,
+            mix_scale=MIX_SCALE_RE,
         input:
             model=(
-                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}.tsv"
+                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.tsv"
             ),
             sample_file=f"{cluster_mix_dir('{height}')}/sample_map.tsv",
             color_file=(
                 f"{cluster_agg_dir('{height}')}/panels/default_color_map.tsv"
             ),
         output:
-            f"{cluster_mix_dir('{height}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}.pdf"
+            f"{cluster_mix_dir('{height}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.pdf"
         priority:
             60
         shell:
@@ -359,17 +357,18 @@ if MIX_ENABLED and MIX_MARKER_FILE and ENABLE_DEFAULT_PIPELINE:
 if MIX_ENABLED and MIX_MARKER_FILE and ENABLE_DEFAULT_PIPELINE:
     rule plot_models_grid_default:
         wildcard_constraints:
-            mix_method="|".join(MIX_METHODS),
+            mix_method=MIX_METHOD_RE,
+            mix_scale=MIX_SCALE_RE,
         input:
             model=(
-                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}.tsv"
+                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.tsv"
             ),
             sample_file=f"{cluster_mix_dir('{height}')}/sample_map.tsv",
             color_file=(
                 f"{cluster_agg_dir('{height}')}/panels/default_color_map.tsv"
             ),
         output:
-            f"{cluster_mix_dir('{height}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}_grid.pdf"
+            f"{cluster_mix_dir('{height}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}_grid.pdf"
         priority:
             60
         shell:
@@ -381,16 +380,17 @@ if MIX_ENABLED and MIX_MARKER_FILE and ENABLE_DEFAULT_PIPELINE:
 if MIX_ENABLED and MIX_MARKER_FILE and ENABLE_DEFAULT_PIPELINE:
     rule plot_source_legend_default:
         wildcard_constraints:
-            mix_method="|".join(MIX_METHODS),
+            mix_method=MIX_METHOD_RE,
+            mix_scale=MIX_SCALE_RE,
         input:
             model=(
-                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}.tsv"
+                f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.tsv"
             ),
             color_file=(
                 f"{cluster_agg_dir('{height}')}/panels/default_color_map.tsv"
             ),
         output:
-            f"{cluster_mix_dir('{height}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}.source_legend.pdf"
+            f"{cluster_mix_dir('{height}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.source_legend.pdf"
         priority:
             60
         shell:
@@ -404,15 +404,16 @@ if MIX_ENABLED and MIX_MARKER_FILE and CUSTOM_PANELS_WITH_COLOR:
         wildcard_constraints:
             agg_panel="|".join(CUSTOM_PANELS_WITH_COLOR),
             mix_panel="|".join(CUSTOM_MIX_ALL) if CUSTOM_MIX_ALL else ".*",
-            mix_method="|".join(MIX_METHODS),
+            mix_method=MIX_METHOD_RE,
+            mix_scale=MIX_SCALE_RE,
         input:
             model=(
-                f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}.tsv"
+                f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.tsv"
             ),
             sample_file=f"{panel_mix_dir('{agg_panel}')}/sample_map.tsv",
             color_file=lambda wc: custom_color_file(wc.agg_panel),
         output:
-            f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}.pdf"
+            f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.pdf"
         priority:
             60
         shell:
@@ -425,15 +426,16 @@ if MIX_ENABLED and MIX_MARKER_FILE and CUSTOM_PANELS_WITH_COLOR:
         wildcard_constraints:
             agg_panel="|".join(CUSTOM_PANELS_WITH_COLOR),
             mix_panel="|".join(CUSTOM_MIX_ALL) if CUSTOM_MIX_ALL else ".*",
-            mix_method="|".join(MIX_METHODS),
+            mix_method=MIX_METHOD_RE,
+            mix_scale=MIX_SCALE_RE,
         input:
             model=(
-                f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}.tsv"
+                f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.tsv"
             ),
             sample_file=f"{panel_mix_dir('{agg_panel}')}/sample_map.tsv",
             color_file=lambda wc: custom_color_file(wc.agg_panel),
         output:
-            f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}_grid.pdf"
+            f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}_grid.pdf"
         priority:
             60
         shell:
@@ -446,14 +448,15 @@ if MIX_ENABLED and MIX_MARKER_FILE and CUSTOM_PANELS_WITH_COLOR:
         wildcard_constraints:
             agg_panel="|".join(CUSTOM_PANELS_WITH_COLOR),
             mix_panel="|".join(CUSTOM_MIX_ALL) if CUSTOM_MIX_ALL else ".*",
-            mix_method="|".join(MIX_METHODS),
+            mix_method=MIX_METHOD_RE,
+            mix_scale=MIX_SCALE_RE,
         input:
             model=(
-                f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}.tsv"
+                f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.tsv"
             ),
             color_file=lambda wc: custom_color_file(wc.agg_panel),
         output:
-            f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}.source_legend.pdf"
+            f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/plots/{PREFIX}.mixmodel_{{mix_method}}_{{mix_scale}}.source_legend.pdf"
         priority:
             60
         shell:
@@ -532,16 +535,18 @@ if MIX_DIAG_ENABLED and CUSTOM_PANELS:
     rule mixmodel_target_r_flags_custom:
         # Per-target risk tiers: how much of each target's estimate rests on sources
         # flagged by mixmodel_source_r_flags_custom. Reads two finished tables, no IBD pass.
+        # One table per Bayesian scale: the raw tiers differ from the normalized ones.
         wildcard_constraints:
             agg_panel="|".join(CUSTOM_PANELS),
             mix_panel="|".join(CUSTOM_MIX_ALL) if CUSTOM_MIX_ALL else ".*",
+            mix_scale=MIX_SCALE_RE,
         input:
             flags=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_R_flags.tsv",
-            bayesian=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_bayesian.tsv",
+            bayesian=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_bayesian_{{mix_scale}}.tsv",
         output:
-            risk=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.target_R_flags.tsv",
+            risk=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.target_R_flags_{{mix_scale}}.tsv",
         params:
-            pscale=lambda wc: mix_fit(wc.agg_panel)["palette_scale"],
+            pscale=lambda wc: wc.mix_scale,
             gate=MIX_R_FIT_GATE,
             empty=MIX_R_EMPTY_FOLD,
             pmin=MIX_R_TARGET_PMIN,
@@ -558,24 +563,24 @@ if MIX_DIAG_ENABLED and CUSTOM_PANELS:
             """
 
     rule mixmodel_residual_diagnostic_custom:
+        # Bayesian-only outputs, one set per Bayesian scale.
         wildcard_constraints:
             agg_panel="|".join(CUSTOM_PANELS),
             mix_panel="|".join(CUSTOM_MIX_ALL) if CUSTOM_MIX_ALL else ".*",
+            mix_scale=MIX_SCALE_RE,
         input:
             palette=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/pop_prof.tsv",
             src=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/src_prof.tsv",
             val=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/val_prof.tsv",
             valids=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/val.ids",
             sample_file=f"{panel_mix_dir('{agg_panel}')}/sample_map.tsv",
-            bayesian=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_bayesian.tsv",
-            **({"nnls": f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_nnls.tsv"} if MIX_DIAG_BOTH else {}),
+            group_file=lambda wc: custom_mix_file(wc.agg_panel, wc.mix_panel),
+            bayesian=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_bayesian_{{mix_scale}}.tsv",
         output:
-            resid=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic.cluster_residuals.tsv",
-            sink=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic.source_sink_by_stratum.tsv",
-            **({"flags": f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic.source_flags.tsv"} if MIX_DIAG_BOTH else {}),
+            resid=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic_{{mix_scale}}.cluster_residuals.tsv",
+            sink=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic_{{mix_scale}}.source_sink_by_stratum.tsv",
         params:
-            nnls=lambda wc, input: input.get("nnls", "-"),
-            prefix=lambda wc: mix_diag_prefix(panel_mix_dir(wc.agg_panel), wc.mix_panel),
+            prefix=lambda wc: mix_diag_prefix(panel_mix_dir(wc.agg_panel), wc.mix_panel, wc.mix_scale),
             distal_q=MIX_DIAG_DISTAL_QUANTILE,
             sink_strata=MIX_DIAG_SINK_STRATA,
             sink_min_r=MIX_DIAG_SINK_MIN_R,
@@ -588,10 +593,54 @@ if MIX_DIAG_ENABLED and CUSTOM_PANELS:
             """
             Rscript workflow/scripts/r/mixmodel_residual_diagnostic.R \
               {input.palette} {input.src} {input.val} {input.sample_file} \
-              {params.nnls} {input.bayesian} {input.valids} {params.prefix} {params.distal_q} \
+              - {input.bayesian} {input.valids} {params.prefix} {params.distal_q} \
               {params.sink_strata} {params.sink_min_r} {params.sink_min_n} \
-              {params.sink_min_p} {params.sink_min_gap}
+              {params.sink_min_p} {params.sink_min_gap} \
+              --palette_scale {wildcards.mix_scale} --group_file {input.group_file}
             """
+
+    rule mixmodel_source_flags_custom:
+        # NNLS-vs-Bayesian source flags: only for a scale fitted with both estimators. The
+        # diagnostic script writes them together with its other tables when it is given the
+        # NNLS table, so it is run into a scratch prefix and only the flags are kept; the
+        # other two tables come from mixmodel_residual_diagnostic_custom (same Bayesian input).
+        wildcard_constraints:
+            agg_panel="|".join(CUSTOM_PANELS),
+            mix_panel="|".join(CUSTOM_MIX_ALL) if CUSTOM_MIX_ALL else ".*",
+            mix_scale=MIX_SCALE_RE,
+        input:
+            palette=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/pop_prof.tsv",
+            src=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/src_prof.tsv",
+            val=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/val_prof.tsv",
+            valids=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/val.ids",
+            sample_file=f"{panel_mix_dir('{agg_panel}')}/sample_map.tsv",
+            group_file=lambda wc: custom_mix_file(wc.agg_panel, wc.mix_panel),
+            bayesian=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_bayesian_{{mix_scale}}.tsv",
+            nnls=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_nnls_{{mix_scale}}.tsv",
+        output:
+            flags=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic_{{mix_scale}}.source_flags.tsv",
+        params:
+            distal_q=MIX_DIAG_DISTAL_QUANTILE,
+            sink_strata=MIX_DIAG_SINK_STRATA,
+            sink_min_r=MIX_DIAG_SINK_MIN_R,
+            sink_min_n=MIX_DIAG_SINK_MIN_N,
+            sink_min_p=MIX_DIAG_SINK_MIN_P,
+            sink_min_gap=MIX_DIAG_SINK_MIN_GAP,
+        priority:
+            55
+        shell:
+            """
+            tmp=$(mktemp -d "$(dirname {output.flags})/.source_flags_XXXXXX")
+            trap 'rm -rf "$tmp"' EXIT
+            Rscript workflow/scripts/r/mixmodel_residual_diagnostic.R \
+              {input.palette} {input.src} {input.val} {input.sample_file} \
+              {input.nnls} {input.bayesian} {input.valids} "$tmp/rd" {params.distal_q} \
+              {params.sink_strata} {params.sink_min_r} {params.sink_min_n} \
+              {params.sink_min_p} {params.sink_min_gap} \
+              --palette_scale {wildcards.mix_scale} --group_file {input.group_file}
+            mv "$tmp/rd.source_flags.tsv" {output.flags}
+            """
+
 
 if MIX_DIAG_ENABLED and ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
     rule mixmodel_residual_profiles_default:
@@ -647,16 +696,19 @@ if MIX_DIAG_ENABLED and ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
             """
 
     rule mixmodel_target_r_flags_default:
-        # Default-panel twin of mixmodel_target_r_flags_custom.
+        # Per-target risk tiers: how much of each target's estimate rests on sources
+        # flagged by mixmodel_source_r_flags_default. Reads two finished tables, no IBD pass.
+        # One table per Bayesian scale: the raw tiers differ from the normalized ones.
         wildcard_constraints:
             mix_panel="|".join(DEFAULT_MIX_PANELS),
+            mix_scale=MIX_SCALE_RE,
         input:
             flags=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_R_flags.tsv",
-            bayesian=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_bayesian.tsv",
+            bayesian=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_bayesian_{{mix_scale}}.tsv",
         output:
-            risk=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.target_R_flags.tsv",
+            risk=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.target_R_flags_{{mix_scale}}.tsv",
         params:
-            pscale=mix_fit("default")["palette_scale"],
+            pscale=lambda wc: wc.mix_scale,
             gate=MIX_R_FIT_GATE,
             empty=MIX_R_EMPTY_FOLD,
             pmin=MIX_R_TARGET_PMIN,
@@ -673,23 +725,23 @@ if MIX_DIAG_ENABLED and ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
             """
 
     rule mixmodel_residual_diagnostic_default:
+        # Bayesian-only outputs, one set per Bayesian scale.
         wildcard_constraints:
             mix_panel="|".join(DEFAULT_MIX_PANELS),
+            mix_scale=MIX_SCALE_RE,
         input:
             palette=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/pop_prof.tsv",
             src=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/src_prof.tsv",
             val=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/val_prof.tsv",
             valids=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/val.ids",
             sample_file=f"{cluster_mix_dir('{height}')}/sample_map.tsv",
-            bayesian=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_bayesian.tsv",
-            **({"nnls": f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_nnls.tsv"} if MIX_DIAG_BOTH else {}),
+            group_file=lambda wc: mix_group_file_default(wc.mix_panel, wc.height),
+            bayesian=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_bayesian_{{mix_scale}}.tsv",
         output:
-            resid=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic.cluster_residuals.tsv",
-            sink=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic.source_sink_by_stratum.tsv",
-            **({"flags": f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic.source_flags.tsv"} if MIX_DIAG_BOTH else {}),
+            resid=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic_{{mix_scale}}.cluster_residuals.tsv",
+            sink=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic_{{mix_scale}}.source_sink_by_stratum.tsv",
         params:
-            nnls=lambda wc, input: input.get("nnls", "-"),
-            prefix=lambda wc: mix_diag_prefix(cluster_mix_dir(wc.height), wc.mix_panel),
+            prefix=lambda wc: mix_diag_prefix(cluster_mix_dir(wc.height), wc.mix_panel, wc.mix_scale),
             distal_q=MIX_DIAG_DISTAL_QUANTILE,
             sink_strata=MIX_DIAG_SINK_STRATA,
             sink_min_r=MIX_DIAG_SINK_MIN_R,
@@ -702,7 +754,104 @@ if MIX_DIAG_ENABLED and ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
             """
             Rscript workflow/scripts/r/mixmodel_residual_diagnostic.R \
               {input.palette} {input.src} {input.val} {input.sample_file} \
-              {params.nnls} {input.bayesian} {input.valids} {params.prefix} {params.distal_q} \
+              - {input.bayesian} {input.valids} {params.prefix} {params.distal_q} \
               {params.sink_strata} {params.sink_min_r} {params.sink_min_n} \
-              {params.sink_min_p} {params.sink_min_gap}
+              {params.sink_min_p} {params.sink_min_gap} \
+              --palette_scale {wildcards.mix_scale} --group_file {input.group_file}
+            """
+
+    rule mixmodel_source_flags_default:
+        # NNLS-vs-Bayesian source flags: only for a scale fitted with both estimators. The
+        # diagnostic script writes them together with its other tables when it is given the
+        # NNLS table, so it is run into a scratch prefix and only the flags are kept; the
+        # other two tables come from mixmodel_residual_diagnostic_default (same Bayesian input).
+        wildcard_constraints:
+            mix_panel="|".join(DEFAULT_MIX_PANELS),
+            mix_scale=MIX_SCALE_RE,
+        input:
+            palette=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/pop_prof.tsv",
+            src=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/src_prof.tsv",
+            val=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/val_prof.tsv",
+            valids=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/val.ids",
+            sample_file=f"{cluster_mix_dir('{height}')}/sample_map.tsv",
+            group_file=lambda wc: mix_group_file_default(wc.mix_panel, wc.height),
+            bayesian=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_bayesian_{{mix_scale}}.tsv",
+            nnls=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/tables/{PREFIX}.mixmodel_nnls_{{mix_scale}}.tsv",
+        output:
+            flags=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.residual_diagnostic_{{mix_scale}}.source_flags.tsv",
+        params:
+            distal_q=MIX_DIAG_DISTAL_QUANTILE,
+            sink_strata=MIX_DIAG_SINK_STRATA,
+            sink_min_r=MIX_DIAG_SINK_MIN_R,
+            sink_min_n=MIX_DIAG_SINK_MIN_N,
+            sink_min_p=MIX_DIAG_SINK_MIN_P,
+            sink_min_gap=MIX_DIAG_SINK_MIN_GAP,
+        priority:
+            55
+        shell:
+            """
+            tmp=$(mktemp -d "$(dirname {output.flags})/.source_flags_XXXXXX")
+            trap 'rm -rf "$tmp"' EXIT
+            Rscript workflow/scripts/r/mixmodel_residual_diagnostic.R \
+              {input.palette} {input.src} {input.val} {input.sample_file} \
+              {input.nnls} {input.bayesian} {input.valids} "$tmp/rd" {params.distal_q} \
+              {params.sink_strata} {params.sink_min_r} {params.sink_min_n} \
+              {params.sink_min_p} {params.sink_min_gap} \
+              --palette_scale {wildcards.mix_scale} --group_file {input.group_file}
+            mv "$tmp/rd.source_flags.tsv" {output.flags}
+            """
+
+
+# Panel-relative source diagnostics: distance silhouette and TVD silhouette of the
+# source individuals of one mixture set, with the comparison restricted to the
+# set's source populations (source_diagnostics.R). Reads the cached clustering
+# distance matrix and the individual sharing matrix of the TVD silhouette rule.
+# Nothing downstream reads these tables; no selection is made on them.
+if MIX_ENABLED and MIX_MARKER_FILE and SOURCE_DIAGNOSTICS and ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
+    rule source_diagnostics_default:
+        input:
+            group_file=lambda wc: mix_group_file_default(wc.mix_panel, wc.height),
+            sample_file=lambda wc: agg_sample_file("default", wc.height),
+            dist=CLUSTER_MD_RDS,
+            palette=f"{cluster_agg_dir('{height}')}/tables/{PREFIX}.ibd_pop_indiv_cM.rds",
+        output:
+            ind=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_diagnostics.tsv",
+            src=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_diagnostics_summary.tsv",
+        params:
+            pop_flags=full_cluster_pop_flags("default"),
+        resources:
+            mem_mb=12000,
+            runtime=60,
+        shell:
+            """
+            mkdir -p $(dirname {output.ind})
+            Rscript workflow/scripts/r/source_diagnostics.R -g {input.group_file} -s {input.sample_file} \
+            {params.pop_flags} --dist {input.dist} --palette {input.palette} \
+            --out_ind {output.ind} --out_source {output.src}
+            """
+
+if MIX_ENABLED and MIX_MARKER_FILE and SOURCE_DIAGNOSTICS and CUSTOM_PANELS:
+    rule source_diagnostics_custom:
+        wildcard_constraints:
+            agg_panel="|".join(CUSTOM_PANELS),
+            mix_panel="|".join(CUSTOM_MIX_ALL) if CUSTOM_MIX_ALL else ".*",
+        input:
+            group_file=lambda wc: custom_mix_file(wc.agg_panel, wc.mix_panel),
+            sample_file=lambda wc: agg_sample_file(wc.agg_panel, "custom"),
+            dist=CLUSTER_MD_RDS,
+            palette=f"{panel_agg_dir('{agg_panel}')}/tables/{PREFIX}.ibd_pop_indiv_cM.rds",
+        output:
+            ind=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_diagnostics.tsv",
+            src=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_diagnostics_summary.tsv",
+        params:
+            pop_flags=lambda wc: full_cluster_pop_flags(wc.agg_panel),
+        resources:
+            mem_mb=12000,
+            runtime=60,
+        shell:
+            """
+            mkdir -p $(dirname {output.ind})
+            Rscript workflow/scripts/r/source_diagnostics.R -g {input.group_file} -s {input.sample_file} \
+            {params.pop_flags} --dist {input.dist} --palette {input.palette} \
+            --out_ind {output.ind} --out_source {output.src}
             """

@@ -6,7 +6,7 @@ reference is [`docs/DIAGNOSTICS.md`](../DIAGNOSTICS.md).
 ## Residuals and `self_share`
 
 The residual measures how well the weighted sources reproduce the target's palette. For the X individuals
-`res_norm_ex_self` (the RMSE after dropping the target's own-cluster row) is 0.0096
+`res_norm_ex_self` (the RMSE after dropping the target's own-cluster row) is 0.0097
 on average, so the fit is good. `self_share` is the part of the palette in the target's own cluster row, 0.38 on
 average: X shares that much IBD with its own members, which no source can reproduce. A large `res_norm_ex_self` for a group of
 targets would point to a missing source (see the [missing-source variant](7-variants.md#a-missing-source)).
@@ -22,23 +22,25 @@ targets would point to a missing source (see the [missing-source variant](7-vari
 | C6 | 12 | 1332 | 1.20 | - | ok |
 
 The outgroup C0 (O) emits 7.6 times less IBD than the median source and gets a `WARN`. That is a statement
-about scale, not quality: the weights of a low-R source are deflated. It is computed from the palettes before any fit and is
+about scale, not quality: on `normalized` palettes the weights of a low-R source are deflated (on `raw` they are not, see below). It is computed from the palettes before any fit and is
 never a reason to drop a source. Here O is correctly given weight about 0.
 
 ## Target R risk
 
-`target_R_flags.tsv` shows, for each target, how much of its estimate rests on flagged sources. For the 12 X individuals
-the risk is `none` for 10, `LOW` for 1, `MODERATE` for 1 and `HIGH` for 0. The only flagged
-source is O, which carries almost no weight, but a tiny raw weight on a source with a low R grows when it is divided by R: the
-highest-risk target below (X_012) has a raw weight of 0.0113 on O, which becomes a corrected share of 0.089. That is an
-upper bound on what O could contribute, not a proportion, and is why the tier uses the corrected share.
+`target_R_flags_raw.tsv` (the scale is in the name: there is one table per Bayesian fit scale) shows, for each target, how much of its estimate rests
+on flagged sources. For the 12 X individuals the risk on the `raw` scale is `none` for 12, `LOW` for 0, `MODERATE` for 0
+and `HIGH` for 0. On `raw` palettes a low-R source is not deflated (the fit has a free scale), so only a source whose R is at least
+`mixture.r_empty_fold` (100) times below the median, one with an almost empty palette, is flagged; O is 7.6 times below, so no source is.
+On the `normalized` scale (the variant on [page 7](7-variants.md)) the same source is `WARN` and its weight is divided by R: the risk is `none` for 11, `LOW` for 0, `MODERATE` for 1 and `HIGH` for 0; the highest-risk target (X_012) has a raw weight of 0.0113 on O, which becomes a corrected share of 0.089, an upper bound on what O could contribute and not a proportion.
 
-| sample_id | p_warn | q_warn | risk | res_ratio | poor_fit |
+The four targets with the largest `res_ratio`:
+
+| sample_id | q_flagged | top_flagged_source | risk | res_ratio | poor_fit |
 |---|---|---|---|---|---|
-| X_012 | 0.0113 | 0.0894 | MODERATE | 1.43 | no |
-| X_002 | 0.0022 | 0.0193 | LOW | 0.33 | no |
-| X_003 | 0.0000 | 0.0000 | none | 0.99 | no |
-| X_001 | 0.0007 | 0.0000 | none | 1.26 | no |
+| X_012 | 0.0000 | - | none | 1.45 | no |
+| X_001 | 0.0000 | - | none | 1.27 | no |
+| X_010 | 0.0000 | - | none | 1.06 | no |
+| X_006 | 0.0000 | - | none | 1.05 | no |
 
 `res_ratio` is the target's residual over the median of the targets; `poor_fit` is `yes` at 3 or more.
 
@@ -48,7 +50,7 @@ upper bound on what O could contribute, not a proportion, and is why the tier us
 
 | pop_id | res_norm | top_source | top_p | miss_pop | miss_score |
 |---|---|---|---|---|---|
-| C7 | 0.0423 | C6 | 0.638 |  |  |
+| C7 | 0.0423 | C6 | 0.625 |  |  |
 
 The leftover is small and `miss_pop` is empty: every other population is already a source, so there is no unused population to blame. (The source clusters, which are fitted by themselves, have a residual of 0 and are listed in the file too.) `source_flags.tsv`, `source_sink_by_stratum.tsv` and the
 other diagnostic tables are described in [`docs/DIAGNOSTICS.md`](../DIAGNOSTICS.md#residual-diagnostic).

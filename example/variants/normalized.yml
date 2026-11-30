@@ -1,0 +1,6 @@
+# Re-fit the mixtures with normalized palettes (every palette divided by its total) instead of the default raw ones.
+# Run in a copy of the repository (the results go to the same directory; the file names carry the scale, so the raw fits
+# stay next to the normalized ones):
+#   cp -r . ../ibd_adm_normalized && cd ../ibd_adm_normalized && snakemake --cores 8 --configfile example/variants/normalized.yml
+mixture:
+  palette_scale: normalized

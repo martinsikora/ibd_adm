@@ -13,7 +13,7 @@ The sources and targets it chose here:
 | X | 0 | 12 |
 
 It picked O, S1 and S2 as sources and left X as the target, which is the same split as the `four_pop` panel, and gives X
-0.638 S1 (Bayesian) and 0.626 S1 (NNLS), identical to page 4. The picker takes one source per top-level clade, and
+0.625 S1 (Bayesian) and 0.614 S1 (NNLS), identical to page 4. The picker takes one source per top-level clade, and
 a screen removes populations that look like a mixture of others; neither knows which populations you want as targets.
 
 Always check the picked sources of an automatic panel, and prefer a hand-written mixture file when you know your sources.

@@ -36,11 +36,41 @@ suppressPackageStartupMessages({
   library(readr); library(dplyr); library(tidyr); library(tibble); library(stringr)
 })
 
+## ---- palette scale of the fit (options; the rest are positional args) ----
+## --palette_scale normalized (default): the prediction is S %*% p with every source column normalized to
+##   sum 1, as in mixmodel_ibd.R --palette_scale normalized.
+## --palette_scale raw: the prediction is the one of the raw fit, defined by model_pred() and
+##   raw_source_matrix() of mixmodel_palette.R, which mixmodel_ibd.R uses: S_raw is the mean
+##   per-individual palette in cM of each source (summed IBD divided by the number of source individuals),
+##   q = S_raw %*% p / sum(S_raw %*% p), compared with the target palette on the proportion scale.
+##   The number of source individuals per source is counted as mixmodel_ibd.R does (rows of the
+##   sample map with group == "source" in the group file, pop_id != "exclude", "_r" stripped), so
+##   --group_file (the mixture file of the set) is required.
+## Quantities that describe the shape of a source profile (distality, clade confinement) and the strata,
+## the endogamy and the discordance of the weights do not depend on the scale and are computed as before.
+.args_all <- commandArgs(trailingOnly = TRUE)
+take_opt <- function(name, default = NULL) {
+  i <- which(.args_all == name)
+  if (!length(i)) return(default)
+  if (i[1] == length(.args_all)) stop(name, " needs a value")
+  v <- .args_all[i[1] + 1L]
+  .args_all <<- .args_all[-c(i[1], i[1] + 1L)]
+  v
+}
+PSCALE <- take_opt("--palette_scale", "normalized")
+GROUPF <- take_opt("--group_file", NULL)
+if (!PSCALE %in% c("normalized", "raw")) stop("--palette_scale must be normalized or raw")
+RAW <- identical(PSCALE, "raw")
+if (RAW && (is.null(GROUPF) || !nzchar(GROUPF))) stop("--palette_scale raw needs --group_file (mixture file of the set)")
+.script_arg <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
+.script_dir <- if (length(.script_arg)) dirname(normalizePath(sub("^--file=", "", .script_arg[1]))) else "."
+source(file.path(.script_dir, "mixmodel_palette.R"))
+
 ## ---- paths (positional args) ----
 ## Without the NNLS table only the Bayesian-based outputs are written (cluster_residuals,
 ## source_sink_by_stratum). source_flags.tsv needs both estimators because it reports the
 ## NNLS/Bayesian discordance `disc`, which also feeds the absorber flag.
-a <- commandArgs(trailingOnly = TRUE)
+a <- .args_all
 POP  <- a[1]   # pop_prof.tsv : pop_id1, pop_id2, sum   (all samples -> palette P)
 SRCP <- a[2]   # src_prof.tsv : pop_id1, pop_id2, sum   (source samples -> S)
 VALP <- a[3]   # val_prof.tsv : sample1, pop_id2, sum    (validation samples)
@@ -86,7 +116,7 @@ smap <- read_tsv(SMAP, col_types = cols(.default = "c"))
 all_pops <- smap |> mutate(b = sub("_r$", "", pop_id)) |> distinct(b) |> pull(b) |> sort()
 
 ## ---- helpers: long (g,pop2,sum) -> normalized matrix rows=all_pops, cols=g ----
-build_mat <- function(df, gcol) {
+build_mat <- function(df, gcol, normalize = TRUE) {
   wide <- df |>
     filter(pop2 %in% all_pops) |>
     group_by(.data[[gcol]], pop2) |> summarise(v = sum(v), .groups = "drop")
@@ -94,6 +124,7 @@ build_mat <- function(df, gcol) {
   M <- matrix(0, nrow = length(all_pops), ncol = length(gs),
               dimnames = list(all_pops, gs))
   M[cbind(match(wide$pop2, all_pops), match(wide[[gcol]], gs))] <- wide$v
+  if (!normalize) return(M)
   cs <- colSums(M); cs[cs == 0] <- 1
   sweep(M, 2, cs, "/")
 }
@@ -107,6 +138,20 @@ P <- build_mat(pp, "g")     # palette: every pop's profile (candidates + target 
 S <- build_mat(sp, "g")     # source_mat: source pops' profiles (from source samples)
 V <- build_mat(vp, "g")     # validation samples' profiles
 src_pops <- colnames(S)
+
+## source matrix of the prediction: S itself on the normalized scale; on the raw scale the mean
+## per-individual palette in cM, built with the helper and the source counts of mixmodel_ibd.R
+S_fit <- S
+if (RAW) {
+  gmap <- read_tsv(GROUPF, col_types = cols(.default = "c")) |> select(sample_id, group) |> distinct()
+  sinfo <- smap |> left_join(gmap, by = "sample_id")
+  n_src_ind <- table(sub("_r$", "", sinfo$pop_id[sinfo$group %in% "source" & sinfo$pop_id != "exclude"]))
+  if (anyNA(n_src_ind[src_pops]) || any(!src_pops %in% names(n_src_ind))) {
+    stop("source populations of the profiles are missing from the sample map / group file")
+  }
+  S_fit <- raw_source_matrix(build_mat(sp, "g", normalize = FALSE), n_src_ind)
+  stopifnot(identical(colnames(S_fit), colnames(S)), identical(rownames(S_fit), rownames(S)))
+}
 
 ## ---- model outputs -> cluster-mean p (non-_r targets), and per-sample for validation ----
 read_p <- function(f) read_tsv(f, col_types = cols_only(
@@ -134,17 +179,26 @@ Pn <- if (HAVE_NNLS) to_wide(cpn) else NULL
 ## ================= VALIDATION: recompute res_norm for a few samples =================
 val_ids <- readLines(VALI)
 if (HAVE_NNLS) {
-  cat("\n=== VALIDATION: reconstructed vs model res_norm (nnls) ===\n")
+  cat("\n=== VALIDATION: reconstructed vs model res_norm (nnls, palette scale ", PSCALE, "; model = L2 norm, recon = RMSE) ===\n", sep = "")
   for (s in val_ids) {
     if (!s %in% colnames(V)) next
     y <- V[, s]
     pv <- mn |> filter(sample_id == s, source_pop %in% src_pops)
     p <- setNames(rep(0, length(src_pops)), src_pops); p[pv$source_pop] <- pv$p
-    pred <- as.vector(S %*% p)
+    pred <- model_pred(S_fit, p, RAW)
     rn <- sqrt(mean((pred - y)^2))
-    cat(sprintf("  %-12s recon=%.5f  model=%.5f  (p_sum=%.3f)\n",
+    cat(sprintf("  %-12s recon=%.8f  model=%.8f  (p_sum=%.3f)\n",
                 s, rn, unique(pv$res_norm)[1], sum(p)))
   }
+}
+cat("\n=== VALIDATION: reconstructed vs model res_norm (bayesian, palette scale ", PSCALE, "; both RMSE) ===\n", sep = "")
+for (s in val_ids) {
+  if (!s %in% colnames(V)) next
+  y <- V[, s]
+  pv <- mb |> filter(sample_id == s, source_pop %in% src_pops)
+  p <- setNames(rep(0, length(src_pops)), src_pops); p[pv$source_pop] <- pv$p
+  rn <- sqrt(mean((model_pred(S_fit, p, RAW) - y)^2))
+  cat(sprintf("  %-12s recon=%.8f  model=%.8f  (p_sum=%.3f)\n", s, rn, unique(pv$res_norm)[1], sum(p)))
 }
 
 ## ================= CLUSTER RESIDUALS + WHAT'S-MISSING PROJECTION =================
@@ -159,8 +213,12 @@ Pu_ss <- sqrt(colSums(Pu_c^2)); Pu_ss[Pu_ss == 0] <- 1
 cat("\n__ computing cluster residuals (", length(targets), " target clusters) __\n", sep = "")
 rows <- lapply(targets, function(cl) {
   y <- P[, cl]; p <- Pb[cl, ]
-  pred <- as.vector(S %*% p)
+  pred <- model_pred(S_fit, p, RAW)
   leftover <- y - pred
+  ## raw scale: the rescaling q / sum(q) leaves rounding noise (~1e-17) where the fit is exact (a source cluster
+  ## fitted by itself), and the projection below would turn that noise into a meaningless score; snap it to
+  ## zero as the normalized scale gives exactly. 1e-12 is far below any residual on the proportion scale.
+  if (RAW) leftover[abs(leftover) < 1e-12] <- 0
   rn <- sqrt(mean(leftover^2))
   ## project leftover onto unused pops (Pearson r over donor palette)
   lc <- leftover - mean(leftover); lss <- sqrt(sum(lc^2)); if (lss == 0) lss <- 1

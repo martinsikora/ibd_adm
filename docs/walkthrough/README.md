@@ -35,7 +35,7 @@ snakemake --cores 8     # a few minutes; results appear under results/
 | [4. Mixture modelling](4-mixture.md) | `mixmodel_ibd` | ancestry proportions of X, against the truth |
 | [5. Reading the diagnostics](5-diagnostics.md) | `mixmodel_ibd` | residuals, source R flags, `self_share` |
 | [6. Source selection](6-source-selection.md) | `mixmodel_ibd` | the automatic panel and how to check its picks |
-| [7. Variants to try](7-variants.md) | | raw palettes; a missing source |
+| [7. Variants to try](7-variants.md) | | normalized palettes; both scales; a missing source |
 
 For every knob, see [`docs/CONFIGURATION.md`](../CONFIGURATION.md); for how to read the outputs in general,
 [`docs/DIAGNOSTICS.md`](../DIAGNOSTICS.md).

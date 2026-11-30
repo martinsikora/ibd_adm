@@ -28,7 +28,7 @@ snakemake --cores 8
 ```
 
 This uses `config/config.yml` as shipped: masking at 2 cM, clustering with a plain cut at height 1.0 and the default
-`deep_split` of 1 (see below), and the default mixture settings. It runs:
+`deep_split` of 1 (see below), and the default mixture settings (both estimators on `raw` palettes, `mixture.palette_scale`). It runs:
 
 1. **Clustering.** Four clusters, each exactly one of the true populations: `C0` is O, `C6` is S1, `C4` is S2 and `C7` is
    X (`expected/clusters.tsv`; the individuals of each also carry deeper sub-labels, which are not used here). The
@@ -38,7 +38,8 @@ This uses `config/config.yml` as shipped: masking at 2 cM, clustering with a pla
 3. **The automatic mixture panel `auto`** (see below).
 
 Results appear under `results/panels/cluster_h1.0_dcosine_nscale_mward_D2/`: `clustering/` (the cluster table, heatmap
-and hierarchy), `aggregation/` and `mixmodel/four_pop/` and `mixmodel/auto/` (tables, plots and diagnostics).
+and hierarchy), `aggregation/` and `mixmodel/four_pop/` and `mixmodel/auto/` (tables, plots and diagnostics; every per-fit file carries the palette scale in its
+name, for example `example_dataset.mixmodel_bayesian_raw.tsv`).
 `aggregation.color_map_embedding` is set to `mds3` because the default `tsne3` needs more clusters than its perplexity
 allows.
 
@@ -70,18 +71,21 @@ needs a height of 1.5 or more to give four. Finer clusters are wanted when they 
 
 ## What to expect for `four_pop`
 
-Mean estimated shares for the X individuals (`expected/mixture_four_pop_summary.tsv`):
+Mean estimated shares for the X individuals (`expected/mixture_four_pop_summary.tsv`), on the default `raw` palette scale and, for
+comparison, on `normalized` (`example/variants/normalized.yml`):
 
-| method | S1 | S2 | realized |
-|---|---|---|---|
-| Bayesian | 0.638 | 0.360 | 0.600 / 0.400 |
-| NNLS | 0.626 | 0.371 | 0.600 / 0.400 |
+| method | palette scale | S1 | S2 | realized |
+|---|---|---|---|---|
+| Bayesian | raw | 0.625 | 0.373 | 0.600 / 0.400 |
+| NNLS | raw | 0.614 | 0.384 | 0.600 / 0.400 |
+| Bayesian | normalized | 0.638 | 0.360 | 0.600 / 0.400 |
+| NNLS | normalized | 0.626 | 0.371 | 0.600 / 0.400 |
 
 The outgroup gets about 0 (0.003 or less), and individual estimates vary by about 0.05 around these means. The seeds are
 fixed in `config/config.yml` (`aggregation.seed`, `mixture.seed`), so a rerun gives the same numbers; small differences
 can come from software versions.
 
-Both estimates are above the realized S1 share (Bayesian +0.04, NNLS +0.03). Two things contribute, checked for NNLS by
+All estimates are above the realized S1 share (on `raw`: Bayesian +0.025, NNLS +0.014; on `normalized`: +0.038 and +0.026). Two things contribute, checked for NNLS by
 refitting the population-level palettes:
 
 - **Sharing inside X.** 38% of an X individual's IBD is shared with other X individuals (`self_share` in the output
@@ -89,8 +93,11 @@ refitting the population-level palettes:
   cluster, the larger the offset. The workflow fits all targets together against the full palette; as a diagnostic only,
   refitting without the X donor column gives 0.599 for S1, the realized share.
 - **The palette scale.** Normalized palettes weight a source by its ancestry share times its total IBD per individual,
-  and S1 has 6% more IBD per individual than S2 (see [docs/DIAGNOSTICS.md](../docs/DIAGNOSTICS.md#palette-scale)). With
-  `mixture.palette_scale: raw` S1 is 0.625 (Bayesian) and 0.614 (NNLS), a smaller change than the first effect.
+  and S1 has 6% more IBD per individual than S2 (see [docs/DIAGNOSTICS.md](../docs/DIAGNOSTICS.md#palette-scale)). The default
+  `raw` scale does not, which is why its S1 estimates are lower (0.625 Bayesian and 0.614 NNLS against 0.638 and 0.626 on `normalized`),
+  a smaller change than the first effect.
+
+To fit both scales in one run use `example/variants/both_scales.yml`; the files are named by scale.
 
 ## About the `auto` panel
 

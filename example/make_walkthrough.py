@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Curate the outputs of a finished example run and render the walkthrough pages.
 
-  example/make_walkthrough.py curate <run dir> [--raw <run dir>] [--noS2 <run dir>] [--ds3 <run dir>]
+  example/make_walkthrough.py curate <run dir> [--normalized <run dir>] [--noS2 <run dir>] [--ds3 <run dir>]
   example/make_walkthrough.py pages
   example/make_walkthrough.py check <run dir>
 
 curate  copies the tables and figures the walkthrough shows from a finished run of the example (`snakemake --cores 8` in
         <run dir>) into example/results/, renders the PDF plots to PNG (needs Ghostscript `gs`) and draws the dendrogram with the
-        cut (needs Rscript). --raw, --noS2 and --ds3 are finished runs of the variants in example/variants/.
+        cut (needs Rscript). --normalized, --noS2 and --ds3 are finished runs of the variants in example/variants/
+        (--normalized: `palette_scale: normalized`; the other runs use the default, raw). The shipped fits are the default
+        `raw` ones and keep their scale in the file names, like the workflow's own outputs.
 pages   writes docs/walkthrough/*.md from example/results/, so every number and excerpt in the text comes from the shipped
         outputs.
 check   compares a finished run with example/results/ (clusters identical, mixture tables equal within 1e-6), to catch drift.
@@ -27,6 +29,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RES = f"{REPO}/example/results"
 PAGES = f"{REPO}/docs/walkthrough"
 PFX = "example_dataset"
+SCALE = "raw"  # palette scale of the shipped fits (the workflow default); the normalized variant is shown on page 7
 
 
 # ------------------------------------------------------------------ helpers
@@ -86,16 +89,19 @@ def head_text(path, n):
 
 
 # ------------------------------------------------------------------ curate
-def curate_mix(P, setname, dst):
+def curate_mix(P, setname, dst, scale=SCALE):
     m = f"{P}/mixmodel/{setname}"
     for meth in ("bayesian", "nnls"):
-        put(f"{m}/tables/{PFX}.mixmodel_{meth}.tsv", f"{dst}/mixmodel_{meth}.tsv")
-        png(f"{m}/plots/{PFX}.mixmodel_{meth}.pdf", f"{dst}/mixmodel_{meth}.png")
-    for f in ("source_R_flags", "target_R_flags", "residual_diagnostic.cluster_residuals", "residual_diagnostic.source_flags",
-              "residual_diagnostic.source_sink_by_stratum"):
+        put(f"{m}/tables/{PFX}.mixmodel_{meth}_{scale}.tsv", f"{dst}/mixmodel_{meth}_{scale}.tsv")
+        png(f"{m}/plots/{PFX}.mixmodel_{meth}_{scale}.pdf", f"{dst}/mixmodel_{meth}_{scale}.png")
+    # (workflow name, shipped name): the scale is in the name of every per-fit file
+    for f, g in (("source_R_flags", "source_R_flags"), (f"target_R_flags_{scale}", f"target_R_flags_{scale}"),
+                 (f"residual_diagnostic_{scale}.cluster_residuals", f"cluster_residuals_{scale}"),
+                 (f"residual_diagnostic_{scale}.source_flags", f"source_flags_{scale}"),
+                 (f"residual_diagnostic_{scale}.source_sink_by_stratum", f"source_sink_by_stratum_{scale}")):
         p = f"{m}/diagnostics/{PFX}.{f}.tsv"
         if os.path.exists(p):
-            put(p, f"{dst}/diagnostics/{f.replace('residual_diagnostic.', '')}.tsv")
+            put(p, f"{dst}/diagnostics/{g}.tsv")
 
 
 def curate(a):
@@ -143,8 +149,8 @@ dev.off()"""
     png(f"{P}/pca/default/plots/{PFX}.pca.pdf", f"{RES}/pca/pca.png", 110)
     png(f"{P}/pca/four_pop/plots/{PFX}.pca_proj.pdf", f"{RES}/pca/pca_proj_four_pop.png", 110)
     # variants
-    if a.raw:
-        curate_mix(panel_dir(a.raw), "four_pop", f"{RES}/variants/raw")
+    if a.normalized:
+        curate_mix(panel_dir(a.normalized), "four_pop", f"{RES}/variants/normalized", "normalized")
     if a.noS2:
         curate_mix(panel_dir(a.noS2), "noS2", f"{RES}/variants/noS2")
     if a.ds3:
@@ -170,11 +176,11 @@ class Facts:
         self.pal = r("palettes/palettes_cM.tsv", index_col=0)
         t = r("palettes/tvd.tsv")
         self.tvd = t.pivot(index="pop_id1", columns="pop_id2", values="tvd")
-        self.mix = {m: {meth: r(f"mixture/{m}/mixmodel_{meth}.tsv") for meth in ("bayesian", "nnls")} for m in ("four_pop", "auto")}
-        for v in ("raw", "noS2"):
+        self.mix = {m: {meth: r(f"mixture/{m}/mixmodel_{meth}_{SCALE}.tsv") for meth in ("bayesian", "nnls")} for m in ("four_pop", "auto")}
+        for v, sc in (("normalized", "normalized"), ("noS2", SCALE)):
             if os.path.isdir(f"{RES}/variants/{v}"):
-                self.mix[v] = {meth: r(f"variants/{v}/mixmodel_{meth}.tsv") for meth in ("bayesian", "nnls")}
-        self.exp = pd.read_csv(f"{REPO}/example/expected/mixture_four_pop_summary.tsv", sep="\t").set_index(["method", "source"])
+                self.mix[v] = {meth: r(f"variants/{v}/mixmodel_{meth}_{sc}.tsv") for meth in ("bayesian", "nnls")}
+        self.exp = pd.read_csv(f"{REPO}/example/expected/mixture_four_pop_summary.tsv", sep="\t").query("palette_scale == @SCALE").set_index(["method", "source"])
 
     def mean_p(self, name, meth, targets="X"):
         t = self.mix[name][meth]
@@ -252,7 +258,7 @@ snakemake --cores 8     # a few minutes; results appear under results/
 | [4. Mixture modelling](4-mixture.md) | `mixmodel_ibd` | ancestry proportions of X, against the truth |
 | [5. Reading the diagnostics](5-diagnostics.md) | `mixmodel_ibd` | residuals, source R flags, `self_share` |
 | [6. Source selection](6-source-selection.md) | `mixmodel_ibd` | the automatic panel and how to check its picks |
-| [7. Variants to try](7-variants.md) | | raw palettes; a missing source |
+| [7. Variants to try](7-variants.md) | | normalized palettes; both scales; a missing source |
 
 For every knob, see [`docs/CONFIGURATION.md`](../CONFIGURATION.md); for how to read the outputs in general,
 [`docs/DIAGNOSTICS.md`](../DIAGNOSTICS.md).
@@ -419,6 +425,10 @@ The outgroup ({O}) is far from everything ({F.tvd.loc[O].drop(O).min():.2f} or m
     T_res = md(res, fmt={"S1": "{:.3f}", "S2": "{:.3f}", "O": "{:.3f}"}, index=True)
     T_one = md(one, fmt={c: "{:.3f}" for c in one.columns if c != "source_pop"})
     xr = x1.iloc[0]
+    NORM_NOTE = ""
+    if "normalized" in F.mix:
+        nb_, _ = F.mean_p("normalized", "bayesian")
+        NORM_NOTE = f": {nb_[S1]:.3f} on `normalized` against {bay[S1]:.3f} on `raw` (Bayesian)"
     write("4-mixture.md", f"""
 # 4. Mixture modelling
 
@@ -431,11 +441,16 @@ which are targets:
 ```
 
 O, S1 and S2 individuals are the sources (individuals of one cluster are pooled into one source) and the 12 X individuals are the
-targets. **Out:** `mixmodel/four_pop/tables/example_dataset.mixmodel_{{nnls,bayesian}}.tsv`, one row per target and source, and plots.
+targets. **Out:** `mixmodel/four_pop/tables/example_dataset.mixmodel_{{nnls,bayesian}}_raw.tsv`, one row per target and source, and plots. The scale of the palettes (`raw`, the default) is part of every file name.
 
 Two estimators run on the same palettes:
 - `nnls`: sum-to-one non-negative least squares, with a jackknife standard error over chromosomes;
 - `bayesian`: a MCMC with a Dirichlet prior and a search over which sources are active.
+
+Both fit the `raw` palette scale here (`mixture.palette_scale`, chosen per estimator): the source palettes are mean per-individual
+palettes in cM, and the target palette is fitted up to a free scale. The alternative, `normalized`, divides every palette by its total;
+both scales can be fitted in one run, in separate files ([page 7](7-variants.md)). `raw` needs sources of comparable total sharing
+([`docs/DIAGNOSTICS.md`](../DIAGNOSTICS.md#palette-scale)), which holds for the three sources here.
 
 ## Result
 
@@ -445,14 +460,14 @@ Mean estimated ancestry of the 12 X individuals ({S1} = S1, {S2} = S2, {O} = O),
 
 Individual estimates vary by about {bsd[S1]:.3f} around the Bayesian mean.
 
-![bayesian](../../example/results/mixture/four_pop/mixmodel_bayesian.png)
+![bayesian](../../example/results/mixture/four_pop/mixmodel_bayesian_raw.png)
 
 The panels are the O, S1, S2 and X individuals and each bar is one individual, coloured by the sources it is assigned to. The O, S1
 and S2 individuals are the sources, so each is shown as its own source; the X individuals are the targets and show the mixture.
 
 ## One individual
 
-The rows of X_001 in the two tables (`mixmodel_bayesian.tsv`, `mixmodel_nnls.tsv`):
+The rows of X_001 in the two tables (`mixmodel_bayesian_raw.tsv`, `mixmodel_nnls_raw.tsv`):
 
 {T_one}
 
@@ -463,9 +478,10 @@ to 1 for a target. The same rows carry the residual of the fit ({xr.res_norm_rms
 ## Why the estimates are above the truth
 
 Both estimators give S1 more than {real_s1:.3f}. The main reason is that {self_share:.0%} of an X individual's palette is sharing with
-other X individuals, which no source explains; the fit spreads it over S1 and S2. A smaller reason is the palette scale: with the
-default `palette_scale: normalized` a source is weighted by its ancestry share times its total IBD per individual, so a source
-with more IBD per individual (S1 here, {s1_more:.0f}% more than S2) is slightly over-credited. [Page 7](7-variants.md) refits with raw palettes.
+other X individuals, which no source explains; the fit spreads it over S1 and S2. A smaller reason is the palette scale: with
+`palette_scale: normalized` a source is weighted by its ancestry share times its total IBD per individual, so a source
+with more IBD per individual (S1 here, {s1_more:.0f}% more than S2) is slightly over-credited{NORM_NOTE}. The default `raw` scale removes this
+dependence on the total IBD of the sources ([page 7](7-variants.md) shows both).
 
 The own-cluster effect is exaggerated in this example: X is a small, recently founded and strongly drifted population, and the panel has only four populations, so a large share of its sharing is within X. In larger datasets with many populations most targets share a much smaller part of their IBD with their own cluster, and the bias from this is usually small. Strongly endogamous cohorts are the exception and can still have a large `self_share`.
 
@@ -477,18 +493,26 @@ The own-cluster effect is exaggerated in this example: X is a small, recently fo
 
     # ---------------- diagnostics
     srf = pd.read_csv(f"{RES}/mixture/four_pop/diagnostics/source_R_flags.tsv", sep="\t", comment="#")
-    trf = pd.read_csv(f"{RES}/mixture/four_pop/diagnostics/target_R_flags.tsv", sep="\t")
-    cres = pd.read_csv(f"{RES}/mixture/four_pop/diagnostics/cluster_residuals.tsv", sep="\t")
-    sf = pd.read_csv(f"{RES}/mixture/four_pop/diagnostics/source_flags.tsv", sep="\t")
+    trf = pd.read_csv(f"{RES}/mixture/four_pop/diagnostics/target_R_flags_raw.tsv", sep="\t")
+    cres = pd.read_csv(f"{RES}/mixture/four_pop/diagnostics/cluster_residuals_raw.tsv", sep="\t")
+    sf = pd.read_csv(f"{RES}/mixture/four_pop/diagnostics/source_flags_raw.tsv", sep="\t")
     srf = srf.rename(columns={"component": "source"})
     o = srf[srf.source == O].iloc[0]
     rep = {k: trf.risk.value_counts().get(k, 0) for k in ("none", "LOW", "MODERATE", "HIGH")}
     T_srf = md(srf[["source", "n", "R_excl_self", "fold_vs_median", "direction", "flag"]], fmt={"R_excl_self": "{:.0f}", "fold_vs_median": "{:.2f}"})
-    trs = trf.sort_values("q_flagged", ascending=False)
-    T_trf = md(trs.head(4)[["sample_id", "p_warn", "q_warn", "risk", "res_ratio", "poor_fit"]], fmt={"p_warn": "{:.4f}", "q_warn": "{:.4f}"})
-    tt = trs.iloc[0]
+    trs = trf.sort_values("res_ratio", ascending=False)
+    T_trf = md(trs.head(4)[["sample_id", "q_flagged", "top_flagged_source", "risk", "res_ratio", "poor_fit"]], fmt={"q_flagged": "{:.4f}"})
     T_cres = md(cres[cres.pop_id == X][["pop_id", "res_norm", "top_source", "top_p", "miss_pop", "miss_score"]], fmt={"res_norm": "{:.4f}", "top_p": "{:.3f}", "miss_score": "{:.2f}"})
     res_ex = xt.groupby("sample_id").res_norm_ex_self.first().mean()
+    NORM_RISK = ""
+    if os.path.exists(f"{RES}/variants/normalized/diagnostics/target_R_flags_normalized.tsv"):
+        tn = pd.read_csv(f"{RES}/variants/normalized/diagnostics/target_R_flags_normalized.tsv", sep="\t").sort_values("q_flagged", ascending=False)
+        rn_ = {k: int((tn.risk == k).sum()) for k in ("none", "LOW", "MODERATE", "HIGH")}
+        t0 = tn.iloc[0]
+        NORM_RISK = (f"On the `normalized` scale (the variant on [page 7](7-variants.md)) the same source is `{o.flag}` and its weight is divided by R: the "
+                     f"risk is `none` for {rn_['none']}, `LOW` for {rn_['LOW']}, `MODERATE` for {rn_['MODERATE']} and `HIGH` for {rn_['HIGH']}; the highest-risk target "
+                     f"({t0.sample_id}) has a raw weight of {t0.p_warn:.4f} on O, which becomes a corrected share of {t0.q_warn:.3f}, an upper bound on what O could "
+                     "contribute and not a proportion.")
     write("5-diagnostics.md", f"""
 # 5. Reading the diagnostics
 
@@ -510,16 +534,18 @@ targets would point to a missing source (see the [missing-source variant](7-vari
 {T_srf}
 
 The outgroup {O} (O) emits {o.fold_vs_median:.1f} times less IBD than the median source and gets a `{o.flag}`. That is a statement
-about scale, not quality: the weights of a low-R source are deflated. It is computed from the palettes before any fit and is
+about scale, not quality: on `normalized` palettes the weights of a low-R source are deflated (on `raw` they are not, see below). It is computed from the palettes before any fit and is
 never a reason to drop a source. Here O is correctly given weight about 0.
 
 ## Target R risk
 
-`target_R_flags.tsv` shows, for each target, how much of its estimate rests on flagged sources. For the 12 X individuals
-the risk is `none` for {rep["none"]}, `LOW` for {rep["LOW"]}, `MODERATE` for {rep["MODERATE"]} and `HIGH` for {rep["HIGH"]}. The only flagged
-source is O, which carries almost no weight, but a tiny raw weight on a source with a low R grows when it is divided by R: the
-highest-risk target below ({tt.sample_id}) has a raw weight of {tt.p_warn:.4f} on O, which becomes a corrected share of {tt.q_warn:.3f}. That is an
-upper bound on what O could contribute, not a proportion, and is why the tier uses the corrected share.
+`target_R_flags_raw.tsv` (the scale is in the name: there is one table per Bayesian fit scale) shows, for each target, how much of its estimate rests
+on flagged sources. For the 12 X individuals the risk on the `raw` scale is `none` for {rep["none"]}, `LOW` for {rep["LOW"]}, `MODERATE` for {rep["MODERATE"]}
+and `HIGH` for {rep["HIGH"]}. On `raw` palettes a low-R source is not deflated (the fit has a free scale), so only a source whose R is at least
+`mixture.r_empty_fold` (100) times below the median, one with an almost empty palette, is flagged; O is {o.fold_vs_median:.1f} times below, so no source is.
+{NORM_RISK}
+
+The four targets with the largest `res_ratio`:
 
 {T_trf}
 
@@ -579,39 +605,44 @@ Always check the picked sources of an automatic panel, and prefer a hand-written
 
     # ---------------- variants
     rows = []
-    if "raw" in F.mix:
-        rb, _ = F.mean_p("raw", "bayesian")
-        rn, _ = F.mean_p("raw", "nnls")
+    if "normalized" in F.mix:
+        rb, _ = F.mean_p("normalized", "bayesian")
+        rn, _ = F.mean_p("normalized", "nnls")
     ns = F.mix.get("noS2")
     var = [f"""
 # 7. Variants to try
 
-Each variant changes one setting. The outputs are shipped in `example/results/variants/`. The raw-palette variant overwrites the
-mixture results, so run it in a copy of the repository; the missing-source variant only adds an output directory. The `deep_split` variant is on [page 2](2-clustering.md).
+Each variant changes one setting. The outputs are shipped in `example/results/variants/`. The file names carry the palette scale, so the
+normalized variant adds files next to the raw ones (run it in a copy of the repository to keep your results separate); the missing-source
+variant only adds an output directory. The `deep_split` variant is on [page 2](2-clustering.md).
 """]
-    if "raw" in F.mix:
+    if "normalized" in F.mix:
         t = pd.DataFrame({"S1": [real_s1, bay[S1], rb[S1], nn[S1], rn[S1]], "S2": [1 - real_s1, bay[S2], rb[S2], nn[S2], rn[S2]]},
-                         index=["realized", "Bayesian, normalized", "Bayesian, raw", "NNLS, normalized", "NNLS, raw"]).round(3)
+                         index=["realized", "Bayesian, raw", "Bayesian, normalized", "NNLS, raw", "NNLS, normalized"]).round(3)
         t.index.name = "X individuals, mean"
         T_raw = md(t, fmt={"S1": "{:.3f}", "S2": "{:.3f}"}, index=True)
         var.append(f"""
-## Raw palettes
+## Normalized palettes, and both scales
 
 ```bash
-cp -r . ../ibd_adm_raw && cd ../ibd_adm_raw && snakemake --cores 8 --configfile example/variants/raw.yml
+cp -r . ../ibd_adm_normalized && cd ../ibd_adm_normalized && snakemake --cores 8 --configfile example/variants/normalized.yml
 ```
 
-`mixture.palette_scale: raw` fits source palettes in cM (the target up to a free scale) instead of normalizing each palette to sum 1,
-which reduces the over-credit of the source with more IBD per individual:
+`mixture.palette_scale: normalized` divides every palette by its total instead of fitting the source palettes in cM (the default, `raw`). It
+weights a source by its ancestry share times its total IBD per individual, which over-credits the source with more IBD per individual (S1):
 
 {T_raw}
 
-Use `raw` only with sources of comparable total sharing ([`docs/DIAGNOSTICS.md`](../DIAGNOSTICS.md#palette-scale)).
+Every fit has its own files, named by scale (`example_dataset.mixmodel_bayesian_normalized.tsv`, next to `..._raw.tsv`), with its own plots and
+diagnostics (`target_R_flags_normalized.tsv`, `residual_diagnostic_normalized.*`). `example/variants/both_scales.yml` fits both scales for both
+estimators in one run; the setting can also differ by estimator, for example `palette_scale: {{nnls: [raw, normalized], bayesian: raw}}`
+([`docs/CONFIGURATION.md`](../CONFIGURATION.md#palette-scale-per-estimator-mixturepalette_scale)). Use `raw` only with sources of comparable total sharing
+([`docs/DIAGNOSTICS.md`](../DIAGNOSTICS.md#palette-scale)).
 """)
     if ns:
         nb, nbsd = F.mean_p("noS2", "bayesian")
         nnn, _ = F.mean_p("noS2", "nnls")
-        cr = pd.read_csv(f"{RES}/variants/noS2/diagnostics/cluster_residuals.tsv", sep="\t")
+        cr = pd.read_csv(f"{RES}/variants/noS2/diagnostics/cluster_residuals_raw.tsv", sep="\t")
         cx = cr[cr.pop_id == X].iloc[0]
         e_all = F.mix["four_pop"]["bayesian"]
         e_all = e_all[e_all.label == "X"].groupby("sample_id").res_norm_ex_self.first().mean()
@@ -656,8 +687,8 @@ def check(a):
     print("clusters identical:", same)
     ok &= same
     for meth in ("bayesian", "nnls"):
-        n = pd.read_csv(f"{P}/mixmodel/four_pop/tables/{PFX}.mixmodel_{meth}.tsv", sep="\t").set_index(["sample_id", "source_pop"]).p
-        o = pd.read_csv(f"{RES}/mixture/four_pop/mixmodel_{meth}.tsv", sep="\t").set_index(["sample_id", "source_pop"]).p
+        n = pd.read_csv(f"{P}/mixmodel/four_pop/tables/{PFX}.mixmodel_{meth}_{SCALE}.tsv", sep="\t").set_index(["sample_id", "source_pop"]).p
+        o = pd.read_csv(f"{RES}/mixture/four_pop/mixmodel_{meth}_{SCALE}.tsv", sep="\t").set_index(["sample_id", "source_pop"]).p
         d = (n.sort_index() - o.sort_index()).abs().max()
         print(f"{meth}: max |p - shipped p| = {d:.2e}")
         ok &= d < 1e-6
@@ -667,7 +698,7 @@ def check(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
-    c = sp.add_parser("curate"); c.add_argument("run"); c.add_argument("--raw"); c.add_argument("--noS2"); c.add_argument("--ds3"); c.set_defaults(f=curate)
+    c = sp.add_parser("curate"); c.add_argument("run"); c.add_argument("--normalized"); c.add_argument("--noS2"); c.add_argument("--ds3"); c.set_defaults(f=curate)
     sp.add_parser("pages").set_defaults(f=pages)
     k = sp.add_parser("check"); k.add_argument("run"); k.set_defaults(f=check)
     a = ap.parse_args()
