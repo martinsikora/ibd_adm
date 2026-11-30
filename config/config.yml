@@ -87,6 +87,8 @@ clustering:
   min_sharing: 250000      # cM; only used when gate_height < base_height
   # Silhouette of the final cluster assignment, from the cached distance matrix (no distance is recomputed):
   # per individual (clusters_silhouette.tsv) and per cluster (clusters_quality.tsv), next to clusters.tsv.
+  # The same distance silhouette is also written on each panel's own pop_id labels (aggregation/tables/
+  # ibd_pop_dist_silhouette.tsv and _summary.tsv), which scores the relabelling of a curated panel.
   # Diagnostic only: nothing is filtered or selected on it. See docs/DIAGNOSTICS.md.
   silhouette: true
 

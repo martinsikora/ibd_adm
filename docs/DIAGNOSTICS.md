@@ -346,7 +346,7 @@ How to use it:
 ## Cluster-quality diagnostics
 
 How well separated are the clusters (or populations) the mixture model works with, seen from two sides: the
-clustering distance, and the IBD sharing profiles that become the palettes. Both are silhouettes. Three tables sit
+clustering distance, and the IBD sharing profiles that become the palettes. Both are silhouettes. The tables sit
 beside the cluster table, the TVD matrix and the mixture diagnostics. They are written on request of the config
 (`clustering.silhouette`, `aggregation.tvd_silhouette` and `mixture.source_diagnostics`, see
 [`CONFIGURATION.md`](CONFIGURATION.md)); nothing in the workflow reads them, and no cutoff is built in. Treat them as
@@ -417,6 +417,26 @@ cannot be normalized and is listed with `NA`.
 
 `ibd_pop_indiv_cM.rds` in the same folder is the individual x donor-population sharing matrix (cM, summed over
 chromosomes) the scores are built from. It is read by the source diagnostics.
+
+### `ibd_pop_dist_silhouette.tsv` and `ibd_pop_dist_silhouette_summary.tsv`
+
+`<panel dir>/aggregation/tables/<prefix>.ibd_pop_dist_silhouette.tsv` is the clustering-distance silhouette computed on the
+**panel's own population labels** (`pop_id` of the panel file) instead of the cluster labels of `clusters.tsv`, for the
+whole panel. A curated panel relabels individuals relative to `clusters.tsv` (for example an ancestry anchor split out
+of a larger cluster), and this table scores those labels on the same distance matrix. Schema and summary are those of
+`ibd_pop_tvd_silhouette.tsv` (`pop_id`, `n_members`, `a`, `b`, `nearest_pop`, `silhouette`, `role`; the summary with
+the member and recipient columns and the `not_scorable` flag below 3 members), with `a` and `b` as mean clustering
+distances as in `clusters_silhouette.tsv`.
+
+Roles are those of the TVD silhouette: the same panel file and pop options (`include_pops`,
+`include_recipient_only_pops`, `exclude_pops`), so the members are the samples that build the population profiles and
+the `recipient` samples are scored against the members without entering any mean. An individual that is not in the
+distance matrix keeps its row with `NA` (counted in the job log).
+
+It is also written for the generated clustering panel, where `pop_id` is the cluster label, but the two tables can
+differ there: `clusters_silhouette.tsv` leaves the `unassigned` individuals out, whereas in the panel file `unassigned`
+is a population (a catch-all bin that is also a candidate nearest group) unless `exclude_pops` removes it, and the pop
+options apply. For the same labels and options the values equal those of `clusters_silhouette.tsv`.
 
 ### `source_diagnostics.tsv`
 

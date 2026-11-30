@@ -46,9 +46,10 @@ Precomputed IBD segments ({chrom}...ibd.gz)  +  config/individuals.tsv
       │             (+ per-individual / per-cluster silhouette, on by default)
       │
  4. aggregate_ibd   make_default_agg_panel → aggregate_ibd → tvd
-      │                 → default_color_map → tvd_plot (+ tvd_silhouette)
+      │                 → default_color_map → tvd_plot (+ tvd_silhouette,
+      │                                              dist_silhouette)
       │             per-population IBD sharing, TVD matrix, colour/shape map
-      │             (+ per-individual / per-population TVD silhouette, on by default)
+      │             (+ per-individual / per-population TVD and distance silhouette, on by default)
       │
       ├─ 5. mixmodel_ibd   make_mix_sample_map → make_default_mixture_auto
       │                        → run_models (nnls + bayesian)
@@ -192,9 +193,10 @@ results/
 ```
 
 The silhouette tables (`clusters_silhouette.tsv`, `clusters_quality.tsv`, `ibd_pop_tvd_silhouette.tsv`,
+`ibd_pop_dist_silhouette.tsv`,
 `source_diagnostics.tsv` and their summaries) are cluster-quality diagnostics, described in
 [`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md#cluster-quality-diagnostics). The first two groups are written by default
-(`clustering.silhouette`, `aggregation.tvd_silhouette`); the source diagnostics are opt-in
+(`clustering.silhouette` covers the cluster and panel distance silhouettes, `aggregation.tvd_silhouette` the TVD one); the source diagnostics are opt-in
 (`mixture.source_diagnostics`). Nothing in the workflow reads them.
 
 `<panel>` is a generated clustering panel (`cluster_h<height>_<tag>`) or a custom

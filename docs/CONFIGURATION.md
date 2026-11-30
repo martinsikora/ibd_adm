@@ -72,7 +72,7 @@ Stage 3 (`cluster_ibd.smk`): hierarchical clustering of individuals. Disable wit
 | `clustering.base_height` | *(required)* | number | Coarse (fallback) cut height of the default clustering panel. Required when `clustering.enabled` is true; the workflow raises an error at load time if this or `gate_height` is unset. |
 | `clustering.gate_height` | *(required)* | number | Fine cut height, at or below `base_height`. If equal to `base_height` there is no gating and the panel is a plain cut at that height. If lower, the panel combines both cuts (`cluster_h{base}g{gate}_{tag}`): a coarse cluster keeps its `base_height` label unless its median per-sample genome-wide IBD reaches `min_sharing`, in which case its finer subdivision is used. Either way there is one panel, not one per height. |
 | `clustering.min_sharing` | `250000` | cM ≥ 0 | Median per-sample genome-wide IBD a coarse cluster needs before its finer subdivision is used. This checks that there is enough data, not that the split is good. Unused when `gate_height == base_height`. |
-| `clustering.silhouette` | `true` | bool | Write `clusters_silhouette.tsv` and `clusters_quality.tsv` next to every `clusters.tsv` (rule `cluster_silhouette`, [`DIAGNOSTICS.md`](DIAGNOSTICS.md#cluster-quality-diagnostics)). Reads the cached distance matrix; nothing is recomputed, and nothing downstream reads the tables. `false` removes the rule from the workflow. |
+| `clustering.silhouette` | `true` | bool | Write `clusters_silhouette.tsv` and `clusters_quality.tsv` next to every `clusters.tsv` (rule `cluster_silhouette`), and the same distance silhouette on the population labels of every panel, `ibd_pop_dist_silhouette.tsv` and `ibd_pop_dist_silhouette_summary.tsv` in `aggregation/tables/` (rule `dist_silhouette_default` / `dist_silhouette_custom`; [`DIAGNOSTICS.md`](DIAGNOSTICS.md#cluster-quality-diagnostics)). Both read the cached distance matrix; nothing is recomputed, and nothing downstream reads the tables. `false` removes the rules from the workflow. With `clustering.enabled: false` there is no distance matrix and none of them is scheduled. |
 
 ## `aggregation`
 
@@ -305,7 +305,7 @@ peaks. **Disabled by default.**
   only custom panels are built. When `clustering.enabled` is true,
   `base_height` and `gate_height` must both be set (equal = no gating): there
   is exactly one default panel, never zero and never more than one.
-- `clustering.silhouette: false` and `aggregation.tvd_silhouette: false` remove the silhouette rules; with both off (and `mixture.source_diagnostics` off) the job list is that of a workflow without these diagnostics.
+- `clustering.silhouette: false` and `aggregation.tvd_silhouette: false` remove the silhouette rules (`cluster_silhouette`, `dist_silhouette_*`, `tvd_silhouette_*`); with both off (and `mixture.source_diagnostics` off) the job list is that of a workflow without these diagnostics.
 - `mixture.enabled: false` prunes all mixture outputs; `ibd_window_peaks.enabled:
   false` prunes the peak scan.
 - Clustering intermediates are cached under

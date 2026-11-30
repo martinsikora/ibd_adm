@@ -40,11 +40,7 @@ source(file.path(get_script_dir(), "silhouette_lib.R"))
 parser <- ArgumentParser()
 parser$add_argument("-g", "--group_file", dest = "group_file",
   help = "Mixture set (sample_id, group); sources have group == source")
-parser$add_argument("-s", "--sample_file", dest = "sample_file",
-  help = "Aggregation panel file (sample_id, pop_id, group)")
-parser$add_argument("--include_pops", default = NULL)
-parser$add_argument("--include_recipient_only_pops", action = "store_true", default = FALSE)
-parser$add_argument("--exclude_pops", default = NULL)
+add_panel_args(parser)
 parser$add_argument("--dist", dest = "dist_file", help = "distance-matrix .rds (m_d)")
 parser$add_argument("--palette", dest = "palette_file",
   help = "individual x donor-population sharing matrix .rds (tvd_silhouette.R)")
@@ -65,8 +61,7 @@ require_cols(grp, c("sample_id", "group"), args$group_file)
 src_ids <- unique(grp$sample_id[grp$group == "source"])
 if (length(src_ids) == 0) fail("no source individual (group == source) in ", args$group_file)
 
-panel <- panel_roles(as.data.frame(fread(args$sample_file, sep = "\t", colClasses = "character")),
-  args$include_pops, args$include_recipient_only_pops, args$exclude_pops)
+panel <- read_panel_roles(args)
 panel <- panel[!is.na(panel$role), ]
 src <- panel[panel$sample_id %in% src_ids, ]
 if (nrow(src) < length(src_ids)) {

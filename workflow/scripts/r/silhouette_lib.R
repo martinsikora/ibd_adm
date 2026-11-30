@@ -224,6 +224,25 @@ panel_roles <- function(panel, include_pops = NULL,
   panel
 }
 
+## Panel options shared by the scripts that read an aggregation panel file: the
+## sample file and the same pop options as tvd_matrix.py (full_cluster_pop_flags()).
+add_panel_args <- function(parser) {
+  parser$add_argument("-s", "--sample_file", dest = "sample_file",
+    help = "Aggregation panel file (sample_id, pop_id, group), as passed to tvd_matrix.py")
+  parser$add_argument("--include_pops", default = NULL)
+  parser$add_argument("--include_recipient_only_pops", action = "store_true", default = FALSE)
+  parser$add_argument("--exclude_pops", default = NULL)
+  invisible(parser)
+}
+
+## The panel file with the role of every sample (NA = not scored), from the
+## options added by add_panel_args().
+read_panel_roles <- function(args) {
+  require_file(args$sample_file, "panel file")
+  panel_roles(as.data.frame(data.table::fread(args$sample_file, sep = "\t", colClasses = "character")),
+    args$include_pops, args$include_recipient_only_pops, args$exclude_pops)
+}
+
 ## --------------------------------------------------
 ## summaries
 
@@ -273,4 +292,42 @@ summarise_groups <- function(ind, min_members = SIL_MIN_MEMBERS) {
 write_tsv_dt <- function(d, file) {
   dir.create(dirname(file), showWarnings = FALSE, recursive = TRUE)
   data.table::fwrite(d, file, sep = "\t", na = "NA", quote = FALSE)
+}
+
+## Write the per-individual and per-population tables of a whole-panel silhouette
+## (tvd_silhouette.R, panel_dist_silhouette.R).
+## ind: data.frame of the scored rows (sample_id, pop_id, n_members, a, b, nearest,
+## silhouette, role); scored: every member / recipient of the panel (sample_id,
+## pop_id, role). Individuals of `scored` that are not in `ind` (no sharing, no
+## distance, or a population without members) are listed with NA values so that
+## every member and recipient of the panel appears. mem_n: members per population
+## to report for those rows (default: members in `scored`).
+write_panel_tables <- function(ind, scored, out_ind, out_pop,
+                               min_members = SIL_MIN_MEMBERS, mem_n = NULL) {
+  ind <- data.table::as.data.table(ind)
+  miss <- scored[!(scored$sample_id %in% ind$sample_id), ]
+  if (nrow(miss) > 0) {
+    nm <- if (is.null(mem_n)) table(scored$pop_id[scored$role == "member"]) else mem_n
+    ind <- rbind(ind, data.table::data.table(
+      sample_id = miss$sample_id, pop_id = miss$pop_id,
+      n_members = as.integer(ifelse(miss$pop_id %in% names(nm), nm[miss$pop_id], 0L)),
+      a = NA_real_, b = NA_real_, nearest = NA_character_,
+      silhouette = NA_real_, role = miss$role))
+  }
+  data.table::setorder(ind, pop_id, role, sample_id)
+  out <- data.table::copy(ind)
+  data.table::setnames(out, "nearest", "nearest_pop")
+  write_tsv_dt(out, out_ind)
+  q <- summarise_groups(data.frame(
+    grp = ind$pop_id, role = ind$role, n_members = ind$n_members, a = ind$a,
+    b = ind$b, nearest = ind$nearest, silhouette = ind$silhouette
+  ), min_members = min_members)
+  data.table::setnames(q, c("grp", "nearest_mode", "frac_nearest_mode"),
+    c("pop_id", "nearest_pop_mode", "frac_nearest_pop_mode"))
+  write_tsv_dt(q, out_pop)
+  cat(sprintf("__ %d individuals scored (%d members, %d recipients); %d of %d populations not scorable __\n",
+    sum(!is.na(ind$silhouette)), sum(!is.na(ind$silhouette) & ind$role == "member"),
+    sum(!is.na(ind$silhouette) & ind$role == "recipient"),
+    sum(q$flag == "not_scorable"), nrow(q)))
+  invisible(list(ind = ind, summary = q))
 }
