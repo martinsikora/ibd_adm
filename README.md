@@ -40,18 +40,21 @@ Precomputed IBD segments ({chrom}...ibd.gz)  +  config/individuals.tsv
       │             length/LOD filter, subtract mask, sum total IBD per pair
       │
  3. cluster_ibd     build_feature_matrix → distance_matrix → hclust
-      │                 → cut_tree → plot_clusters
+      │                 → cut_tree → plot_clusters (+ cluster_silhouette)
       │             sample×sample IBD matrix → distance → hierarchical clustering
       │             → adaptive tree cut (one default panel) → cluster labels
+      │             (+ per-individual / per-cluster silhouette, on by default)
       │
  4. aggregate_ibd   make_default_agg_panel → aggregate_ibd → tvd
-      │                 → default_color_map → tvd_plot
+      │                 → default_color_map → tvd_plot (+ tvd_silhouette)
       │             per-population IBD sharing, TVD matrix, colour/shape map
+      │             (+ per-individual / per-population TVD silhouette, on by default)
       │
       ├─ 5. mixmodel_ibd   make_mix_sample_map → make_default_mixture_auto
       │                        → run_models (nnls + bayesian)
       │                        → plot_mixmodel / grid / source_legend
       │                        → residual_profiles → residual_diagnostic
+      │                        (+ source_diagnostics, off by default)
       │                    per-target ancestry proportions + SE/ESS/Rhat, barplots
       │
       ├─ 6. pca_ibd        pca (+ pca projected onto source populations)
@@ -181,12 +184,18 @@ results/
   ibd_tot/tables/                    # masked per-pair total IBD
   cluster_cache/<tag>/               # shared clustering intermediates (.rds)
   panels/<panel>/
-    clustering/                      # cluster assignments + dendrogram/heatmap
-    aggregation/{tables,plots,panels}/   # ibd_pop.tsv.gz, TVD matrix, colour map
-    mixmodel/<set>/{tables,plots,diagnostics}/   # model estimates, barplots, flags
+    clustering/                      # cluster assignments + dendrogram/heatmap, clusters_silhouette/_quality.tsv
+    aggregation/{tables,plots,panels}/   # ibd_pop.tsv.gz, TVD matrix, TVD silhouette, colour map
+    mixmodel/<set>/{tables,plots,diagnostics}/   # model estimates, barplots, flags, source_diagnostics.tsv (opt-in)
     pca/<set>/{tables,plots}/        # PCA tables + plots
     ibd_window_peaks/{tables,plots}/ # (when enabled)
 ```
+
+The silhouette tables (`clusters_silhouette.tsv`, `clusters_quality.tsv`, `ibd_pop_tvd_silhouette.tsv`,
+`source_diagnostics.tsv` and their summaries) are cluster-quality diagnostics, described in
+[`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md#cluster-quality-diagnostics). The first two groups are written by default
+(`clustering.silhouette`, `aggregation.tvd_silhouette`); the source diagnostics are opt-in
+(`mixture.source_diagnostics`). Nothing in the workflow reads them.
 
 `<panel>` is a generated clustering panel (`cluster_h<height>_<tag>`) or a custom
 panel name. `<tag>` encodes the distance, transform and agglomeration settings

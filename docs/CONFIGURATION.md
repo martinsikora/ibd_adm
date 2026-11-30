@@ -72,6 +72,7 @@ Stage 3 (`cluster_ibd.smk`): hierarchical clustering of individuals. Disable wit
 | `clustering.base_height` | *(required)* | number | Coarse (fallback) cut height of the default clustering panel. Required when `clustering.enabled` is true; the workflow raises an error at load time if this or `gate_height` is unset. |
 | `clustering.gate_height` | *(required)* | number | Fine cut height, at or below `base_height`. If equal to `base_height` there is no gating and the panel is a plain cut at that height. If lower, the panel combines both cuts (`cluster_h{base}g{gate}_{tag}`): a coarse cluster keeps its `base_height` label unless its median per-sample genome-wide IBD reaches `min_sharing`, in which case its finer subdivision is used. Either way there is one panel, not one per height. |
 | `clustering.min_sharing` | `250000` | cM ≥ 0 | Median per-sample genome-wide IBD a coarse cluster needs before its finer subdivision is used. This checks that there is enough data, not that the split is good. Unused when `gate_height == base_height`. |
+| `clustering.silhouette` | `true` | bool | Write `clusters_silhouette.tsv` and `clusters_quality.tsv` next to every `clusters.tsv` (rule `cluster_silhouette`, [`DIAGNOSTICS.md`](DIAGNOSTICS.md#cluster-quality-diagnostics)). Reads the cached distance matrix; nothing is recomputed, and nothing downstream reads the tables. `false` removes the rule from the workflow. |
 
 ## `aggregation`
 
@@ -81,6 +82,7 @@ Stage 4 (`aggregate_ibd.smk`): per-population IBD sharing + TVD + colour map.
 |-----|---------|----------------|----------|
 | `aggregation.max_concurrent_ibd_jobs` | unset (no cap); `8` in `config/config.yml` | int ≥ 1 | Cap on concurrent `aggregate_ibd` jobs within one Snakemake run (a Snakemake global resource, enforced with `--cores`). |
 | `aggregation.seed` | unset | int | Seed of the random donor subset (`n - 1` of the `n` donors of each population) used for the between-population entries of the palettes. Unset: a new draw per chromosome and per run. Set it for reproducible palettes. |
+| `aggregation.tvd_silhouette` | `true` | bool | Write `ibd_pop_tvd_silhouette.tsv` and `ibd_pop_tvd_silhouette_summary.tsv` beside the TVD matrix of every panel with aggregated tables (rule `tvd_silhouette_default` / `tvd_silhouette_custom`, [`DIAGNOSTICS.md`](DIAGNOSTICS.md#cluster-quality-diagnostics)). The rule also writes `ibd_pop_indiv_cM.rds`, the individual sharing matrix read by the source diagnostics. `false` removes the rule, unless `mixture.source_diagnostics` is `true`, which needs its sharing matrix. |
 | `aggregation.ibd_params.min_l_cm` | `1` | number | Min segment length (cM) for the masked total-IBD pass (stage 2 `ibd_tot`). |
 | `aggregation.ibd_params.max_l_cm` | `16` | number | Max segment length (cM). |
 | `aggregation.ibd_params.min_lod` | `3` | number | Min LOD/score. |
@@ -125,6 +127,7 @@ Stage 5 (`mixmodel_ibd.smk`): admixture / mixture modelling. Disable with
 |-----|---------|----------------|----------|
 | `mixture.enabled` | `true` | bool | Master switch. |
 | `mixture.method` | `nnls` | `nnls` \| `bayesian` \| `both` \| list | Which estimator(s) to run. `both` = NNLS + Bayesian. |
+| `mixture.source_diagnostics` | `false` | bool | Write `diagnostics/<prefix>.source_diagnostics.tsv` and `..._summary.tsv` for every mixture set (rule `source_diagnostics_default` / `source_diagnostics_custom`): distance and TVD silhouette of the source individuals, with the comparison restricted to the set's source populations. Needs `clustering.enabled: true` (the cached distance matrix) and pulls in the TVD silhouette rule of the panel. Diagnostic only: no source is selected or dropped on these values. |
 | `mixture.threads` | `12` | int | `future` workers per `run_models` job (parallel across targets). |
 | `mixture.seed` | `-1` | int | RNG seed for both estimators (the hybrid slot search and the NNLS jackknife resampling are stochastic too). Negative = unseeded. |
 | `mixture.r_flag_warn` | `2.5` | number > 1 | Source-level R scale QC. A source whose emitted IBD R differs from the panel median by at least this fold-change is flagged `WARN`. |
@@ -302,6 +305,7 @@ peaks. **Disabled by default.**
   only custom panels are built. When `clustering.enabled` is true,
   `base_height` and `gate_height` must both be set (equal = no gating): there
   is exactly one default panel, never zero and never more than one.
+- `clustering.silhouette: false` and `aggregation.tvd_silhouette: false` remove the silhouette rules; with both off (and `mixture.source_diagnostics` off) the job list is that of a workflow without these diagnostics.
 - `mixture.enabled: false` prunes all mixture outputs; `ibd_window_peaks.enabled:
   false` prunes the peak scan.
 - Clustering intermediates are cached under
@@ -314,6 +318,7 @@ peaks. **Disabled by default.**
 
 ### Validated enums / ranges (raise `ValueError` at load)
 
+- `mixture.source_diagnostics: true` needs `clustering.enabled: true`
 - `aggregation.color_map_embedding` ∈ {`tsne3`, `mds3`}
 - `aggregation.color_map_mapping` ∈ {`radial`, `pca_axes`}
 - `aggregation.color_tsne_hue_spread` ∈ {`raw`, `range`, `rank`}; `aggregation.color_tsne_lc_spread` ∈ {`raw`, `rank`}

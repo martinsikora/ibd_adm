@@ -182,7 +182,28 @@ if MIX_ENABLED and MIX_MARKER_FILE:
                     f"{panel_mix_dir(_panel)}/{_mix}/diagnostics/{PREFIX}.target_R_flags.tsv"
                 )
 
-    MIXMODEL_OUTPUTS = MIX_SAMPLE_MAPS + MIXMODEL_TABLES + MIXMODEL_PLOTS + MIXMODEL_DIAG
+    # panel-relative source diagnostics (mixture.source_diagnostics, off by default)
+    MIXMODEL_SOURCE_DIAG = []
+    if SOURCE_DIAGNOSTICS:
+        _sd = ("source_diagnostics", "source_diagnostics_summary")
+        if ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
+            for _s in _sd:
+                MIXMODEL_SOURCE_DIAG += expand(
+                    f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.{_s}.tsv",
+                    height=CLUSTER_HEIGHTS,
+                    mix_panel=DEFAULT_MIX_PANELS,
+                )
+        for _panel, _sets in CUSTOM_MIX_PANELS.items():
+            for _mix in _sets:
+                for _s in _sd:
+                    MIXMODEL_SOURCE_DIAG.append(
+                        f"{panel_mix_dir(_panel)}/{_mix}/diagnostics/{PREFIX}.{_s}.tsv"
+                    )
+
+    MIXMODEL_OUTPUTS = (
+        MIX_SAMPLE_MAPS + MIXMODEL_TABLES + MIXMODEL_PLOTS + MIXMODEL_DIAG
+        + MIXMODEL_SOURCE_DIAG
+    )
 
 
 if MIX_MARKER_FILE and ENABLE_DEFAULT_PIPELINE:
@@ -705,4 +726,59 @@ if MIX_DIAG_ENABLED and ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
               {params.nnls} {input.bayesian} {input.valids} {params.prefix} {params.distal_q} \
               {params.sink_strata} {params.sink_min_r} {params.sink_min_n} \
               {params.sink_min_p} {params.sink_min_gap}
+            """
+
+
+# Panel-relative source diagnostics: distance silhouette and TVD silhouette of the
+# source individuals of one mixture set, with the comparison restricted to the
+# set's source populations (source_diagnostics.R). Reads the cached clustering
+# distance matrix and the individual sharing matrix of the TVD silhouette rule.
+# Nothing downstream reads these tables; no selection is made on them.
+if MIX_ENABLED and MIX_MARKER_FILE and SOURCE_DIAGNOSTICS and ENABLE_DEFAULT_PIPELINE and DEFAULT_MIX_PANELS:
+    rule source_diagnostics_default:
+        input:
+            group_file=lambda wc: mix_group_file_default(wc.mix_panel, wc.height),
+            sample_file=lambda wc: agg_sample_file("default", wc.height),
+            dist=CLUSTER_MD_RDS,
+            palette=f"{cluster_agg_dir('{height}')}/tables/{PREFIX}.ibd_pop_indiv_cM.rds",
+        output:
+            ind=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_diagnostics.tsv",
+            src=f"{cluster_mix_dir('{height}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_diagnostics_summary.tsv",
+        params:
+            pop_flags=full_cluster_pop_flags("default"),
+        resources:
+            mem_mb=12000,
+            runtime=60,
+        shell:
+            """
+            mkdir -p $(dirname {output.ind})
+            Rscript workflow/scripts/r/source_diagnostics.R -g {input.group_file} -s {input.sample_file} \
+            {params.pop_flags} --dist {input.dist} --palette {input.palette} \
+            --out_ind {output.ind} --out_source {output.src}
+            """
+
+if MIX_ENABLED and MIX_MARKER_FILE and SOURCE_DIAGNOSTICS and CUSTOM_PANELS:
+    rule source_diagnostics_custom:
+        wildcard_constraints:
+            agg_panel="|".join(CUSTOM_PANELS),
+            mix_panel="|".join(CUSTOM_MIX_ALL) if CUSTOM_MIX_ALL else ".*",
+        input:
+            group_file=lambda wc: custom_mix_file(wc.agg_panel, wc.mix_panel),
+            sample_file=lambda wc: agg_sample_file(wc.agg_panel, "custom"),
+            dist=CLUSTER_MD_RDS,
+            palette=f"{panel_agg_dir('{agg_panel}')}/tables/{PREFIX}.ibd_pop_indiv_cM.rds",
+        output:
+            ind=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_diagnostics.tsv",
+            src=f"{panel_mix_dir('{agg_panel}')}/{{mix_panel}}/diagnostics/{PREFIX}.source_diagnostics_summary.tsv",
+        params:
+            pop_flags=lambda wc: full_cluster_pop_flags(wc.agg_panel),
+        resources:
+            mem_mb=12000,
+            runtime=60,
+        shell:
+            """
+            mkdir -p $(dirname {output.ind})
+            Rscript workflow/scripts/r/source_diagnostics.R -g {input.group_file} -s {input.sample_file} \
+            {params.pop_flags} --dist {input.dist} --palette {input.palette} \
+            --out_ind {output.ind} --out_source {output.src}
             """

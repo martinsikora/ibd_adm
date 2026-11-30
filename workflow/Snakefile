@@ -55,6 +55,12 @@ CLUSTER_CL_SIZE = int(config.get("clustering", {}).get("cl_size", 3))
 CLUSTER_DEEP_SPLIT = int(config.get("clustering", {}).get("deep_split", 3))
 CLUSTER_KNN = int(config.get("clustering", {}).get("knn", 7))
 CLUSTER_DEFAULT_PANEL = config.get("clustering", {}).get("default_panel", "default")
+# Cluster-quality diagnostics (purely additive: they read existing outputs and
+# write new files). The two silhouettes are on by default; the panel-relative
+# source diagnostics are off by default. See docs/CONFIGURATION.md.
+CLUSTER_SILHOUETTE = bool(config.get("clustering", {}).get("silhouette", True))
+TVD_SILHOUETTE = bool(config.get("aggregation", {}).get("tvd_silhouette", True))
+SOURCE_DIAGNOSTICS = bool(config.get("mixture", {}).get("source_diagnostics", False))
 
 # ---- base / gate height: there is exactly ONE default clustering panel -----
 # base_height and gate_height must both be set. Equal -> the panel is a plain
@@ -338,6 +344,12 @@ CUSTOM_PANELS_WITH_COLOR = [
     p for p in CUSTOM_PANELS
     if os.path.exists(os.path.join(PANELS_CFG_DIR, p, "color_map.tsv"))
 ]
+
+if SOURCE_DIAGNOSTICS and not ENABLE_DEFAULT_PIPELINE:
+    raise ValueError(
+        "mixture.source_diagnostics needs the cached clustering distance matrix: "
+        "set clustering.enabled: true or mixture.source_diagnostics: false"
+    )
 
 MIX_DIAG_DISTAL_QUANTILE = float(
     config.get("mixture", {}).get("diag_distal_quantile", 0.5)

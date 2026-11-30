@@ -8,6 +8,7 @@ Contents: [What is fitted](#what-is-fitted) · [Estimates and uncertainty](#esti
 [Residuals](#residuals) · [Sampler diagnostics](#sampler-diagnostics-bayesian-only) ·
 [Source R flags](#source-r-flags) · [Target R risk](#target-r-risk) ·
 [Residual diagnostic](#residual-diagnostic) · [Chromosome hold-out CV](#chromosome-hold-out-cv) ·
+[Cluster-quality diagnostics](#cluster-quality-diagnostics) ·
 [Common problems](#common-problems) · [Checklist](#checklist-for-a-run)
 
 ## What is fitted
@@ -51,6 +52,7 @@ Which file holds what:
 | `diagnostics/*.residual_diagnostic.source_flags.tsv` | source | both |
 | `diagnostics/*.source_R_flags.tsv` | source | none (uses profiles only) |
 | `diagnostics/*.target_R_flags.tsv` | target | Bayesian |
+| `diagnostics/*.source_diagnostics.tsv` | source individual | none (distances and profiles only; off by default) |
 
 ## Palette scale
 
@@ -340,6 +342,111 @@ How to use it:
 - Held-out chromosomes cannot reveal a source that is missing from every chromosome.
   Relatives among the sources share haplotypes across chromosomes, so targets with
   relatives in the source set score optimistically.
+
+## Cluster-quality diagnostics
+
+How well separated are the clusters (or populations) the mixture model works with, seen from two sides: the
+clustering distance, and the IBD sharing profiles that become the palettes. Both are silhouettes. Three tables sit
+beside the cluster table, the TVD matrix and the mixture diagnostics. They are written on request of the config
+(`clustering.silhouette`, `aggregation.tvd_silhouette` and `mixture.source_diagnostics`, see
+[`CONFIGURATION.md`](CONFIGURATION.md)); nothing in the workflow reads them, and no cutoff is built in. Treat them as
+a way of looking at a cluster, not as a filter.
+
+For an individual `i` of group `X` (a cluster or a population), with a dissimilarity `d(i, G)` to a group `G`:
+
+- `a` = `d(i, X)`, with `i` itself left out of `X`;
+- `b` = the smallest `d(i, G)` over the groups `G` other than `X` (the *nearest other group*);
+- `silhouette` = `(b - a) / max(a, b)`, between -1 and 1. Above 0 the individual is closer to its own group than to
+  any other, below 0 it is closer to another group.
+
+The two dissimilarities:
+
+| silhouette | `d(i, G)` | group |
+|---|---|---|
+| clustering (`clusters_silhouette.tsv`) | mean of the cached clustering distance (`m_d`) from `i` to the members of `G` | cluster of `clusters.tsv` |
+| TVD (`ibd_pop_tvd_silhouette.tsv`) | total variation distance between the normalized IBD sharing vector of `i` over the donor populations and the profile of `G`, built as in `tvd_matrix.py` (raw sharing of the members summed, then normalized) | population of the panel |
+
+**Roles.** A `member` defines its group: it enters the group's mean or profile (and is left out of its own group's for
+`a`). A `recipient` is scored against the members' groups but never enters any mean or profile, so adding or removing
+recipients never changes a member's values. For the clustering silhouette the members are the `cluster_full`
+individuals and the recipients the `cluster_min_dist` individuals (assigned to a cluster by the k-NN vote, not part of
+its definition); individuals in `unassigned` have no cluster and are not scored. For the TVD silhouette the members are
+the samples `tvd_matrix.py` keeps (`donor_recipient`, plus forced-in pops), and the recipients the remaining
+`recipient` samples of the panel (the pops with the `_r` suffix in the mixmodel `sample_map`).
+
+**Scorable.** A group with fewer than 3 members has no meaningful mean; its individuals get `NA` and the group is
+flagged `not_scorable`. It is still a candidate nearest group for the individuals of other groups. All groups with at
+least one member are candidates, whatever their size.
+
+### `clusters_silhouette.tsv`
+
+`<panel dir>/clustering/default.<prefix>.clusters_silhouette.tsv`, one row per individual with a cluster.
+
+| column | meaning |
+|---|---|
+| `sample_id`, `cluster_label` | Individual and its cluster in `clusters.tsv`. |
+| `n_members` | Members of that cluster. |
+| `a`, `b` | Mean distance to the other members of the own cluster; smallest mean distance to the members of another cluster. `NA` if the cluster is not scorable. |
+| `nearest_cluster` | The cluster that gives `b`. |
+| `silhouette` | `(b - a) / max(a, b)`. |
+| `role` | `member` or `recipient`. |
+
+### `clusters_quality.tsv`
+
+`<panel dir>/clustering/default.<prefix>.clusters_quality.tsv`, one row per cluster. Statistics over the members only.
+
+| column | meaning |
+|---|---|
+| `cluster_label`, `n_members` | Cluster and number of members. |
+| `n_scored` | Members with a silhouette (0 when not scorable). |
+| `mean_silhouette`, `median_silhouette`, `frac_silhouette_gt0` | Mean and median silhouette of the members, and the fraction above 0. |
+| `mean_a`, `mean_b` | Mean `a` and `b`. |
+| `nearest_cluster_mode`, `frac_nearest_cluster_mode` | The most frequent nearest cluster among the members and the fraction of members that have it (ties: first in alphabetical order). |
+| `flag` | `ok`, or `not_scorable` (fewer than 3 members). |
+| `n_recipients`, `n_recipients_scored` | Recipients assigned to the cluster, and how many were scored. |
+| `recipient_mean_silhouette`, `recipient_frac_silhouette_gt0` | The same statistics over the recipients. |
+
+### `ibd_pop_tvd_silhouette.tsv` and `ibd_pop_tvd_silhouette_summary.tsv`
+
+`<panel dir>/aggregation/tables/<prefix>.ibd_pop_tvd_silhouette.tsv` has one row per member or recipient of the panel,
+with the columns of `clusters_silhouette.tsv` where `pop_id` replaces `cluster_label` and `nearest_pop` replaces
+`nearest_cluster`; `a` is the TVD to the own population with the individual left out (all members for a recipient), `b`
+the smallest TVD to another population. `..._summary.tsv` has one row per population with the columns of
+`clusters_quality.tsv` (`pop_id`, `nearest_pop_mode`, `frac_nearest_pop_mode`). An individual that shares no IBD at all
+cannot be normalized and is listed with `NA`.
+
+`ibd_pop_indiv_cM.rds` in the same folder is the individual x donor-population sharing matrix (cM, summed over
+chromosomes) the scores are built from. It is read by the source diagnostics.
+
+### `source_diagnostics.tsv`
+
+`<mixture dir>/<set>/diagnostics/<prefix>.source_diagnostics.tsv`, one row per source individual of the mixture set
+(`group == source` in `mixture_<set>.tsv`). Both silhouettes are recomputed with the comparison set restricted to the
+**source populations** of the set (the populations of its source individuals). Every member of a source population
+enters its mean or profile, as it does in the palette of that source; only the source individuals are listed and
+scored. The values are therefore relative to the panel of sources and not comparable between mixture sets. A source
+individual that is not a member of its population (a panel `recipient`) is scored with role `recipient`.
+
+| column | meaning |
+|---|---|
+| `sample_id`, `source_pop`, `role` | Source individual, its population, `member` or `recipient`. |
+| `n_members` | Members of the source population. |
+| `dist_a`, `dist_b`, `dist_nearest`, `dist_silhouette` | Distance silhouette within the source populations (as `clusters_silhouette.tsv`; the population of the panel is the group). `NA` if the individual is not in the distance matrix. |
+| `tvd_a`, `tvd_b`, `tvd_nearest`, `tvd_silhouette` | TVD silhouette within the source populations. |
+
+`<prefix>.source_diagnostics_summary.tsv` has one row per source population: `n_members`, `n_source_individuals`,
+`flag` (`not_scorable` below 3 members), and for each of `dist_` and `tvd_` the number scored, mean, median and
+fraction above 0 of the silhouette, mean `a` and `b`, the most frequent nearest source and its fraction, and the
+number and mean silhouette of the scored recipients. No source is selected or dropped on these values.
+
+Reading them:
+
+- A silhouette tells whether a cluster is separable from its neighbours **in this panel**. A low value for a source
+  means another source (or cluster) is nearly as close as its own group, which is when the model can trade weight
+  between them; it says nothing on its own about whether the source is a good proxy for a target.
+- The two silhouettes see different things. The clustering silhouette uses the distance the tree was built on (all
+  donor columns, rescaled); the TVD silhouette uses the normalized sharing profile that the palette model uses.
+- The mean over a small cluster is noisy (3-5 members). Read `n_members` and `frac_silhouette_gt0` next to the mean.
 
 ## Common problems
 
