@@ -1,0 +1,75 @@
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#10161b);--ink:light-dark(#13242e,#e6edf1);--muted:light-dark(#5b6b74,#93a3ac);
+  --line:light-dark(#d5dde1,#2b363d);--panel:light-dark(#f3f6f7,#172027);
+  --band1:light-dark(#eef2f4,#1a242b);--band2:light-dark(#e2e8eb,#222e36);
+  --rest:light-dark(#dcdfe1,#3a4248);--acc:#d6127e;--res:light-dark(#66707a,#a5b0b8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 Overpass,system-ui,sans-serif;
+  display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;padding:10px 16px 6px}
+h1{font-size:22px;line-height:1.1;margin:0;font-weight:700}
+#sub{margin:0;color:var(--muted);font-size:14px}
+section{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:5px 16px;border-top:1px solid var(--line)}
+#bar,#bar2{background:var(--panel)}
+.grp{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+label,.lab{font-size:13px;color:var(--muted)}
+.chk{color:var(--ink);display:flex;align-items:center;gap:4px;cursor:pointer}
+select,input[type=search],button{font:inherit;font-size:14px;color:var(--ink);background:var(--bg);
+  border:1px solid var(--line);border-radius:6px;min-height:32px;padding:3px 8px}
+input[type=search]{width:14em}
+button{cursor:pointer}
+button:hover,select:hover{border-color:var(--muted)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.muted{color:var(--muted);font-size:13px}
+.chips{display:inline-flex;flex-wrap:wrap;gap:4px}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:13px;border:1px solid var(--line);
+  border-radius:14px;padding:2px 9px;min-height:28px;background:var(--bg);cursor:pointer;user-select:none}
+.chip[aria-pressed=false]{opacity:.45;text-decoration:line-through}
+.chip .sw{width:12px;height:12px;border-radius:3px;flex:none;border:1px solid rgb(0 0 0 / .15)}
+.run .mv{border:0;background:none;min-height:0;padding:0 2px;color:var(--muted)}
+#leg{max-height:84px;overflow-y:auto;align-items:flex-start;gap:6px}
+#chips{display:flex;flex-wrap:wrap;gap:4px;flex:1}
+#chips .chip[aria-pressed=false]{opacity:1;text-decoration:none}
+#chips .chip.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);font-weight:600}
+#leg.hl #chips .chip:not(.on){opacity:.5}
+#ovw{height:38px;padding:4px 16px 2px;border-top:1px solid var(--line)}
+#ov{width:100%;height:100%;display:block;cursor:pointer;border-radius:3px}
+#main{flex:1;min-height:300px;position:relative;overflow-y:auto;overflow-x:hidden}
+#cv{display:block;width:100%;touch-action:none;cursor:crosshair}
+#cv.drag{cursor:grabbing}
+#hint{margin:0;padding:4px 16px 8px}
+#tip{position:fixed;z-index:9;max-width:380px;background:var(--bg);color:var(--ink);
+  border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px rgb(0 0 0 / .18);
+  padding:8px 10px;font-size:13px;line-height:1.35;pointer-events:none}
+#tip b{font-weight:700}
+#tip .h{font-size:14px;margin-bottom:3px}
+#tip dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 8px;margin:4px 0}
+#tip dt{color:var(--muted)}#tip dd{margin:0;overflow-wrap:anywhere}
+#tip .run{margin-top:5px;border-top:1px solid var(--line);padding-top:4px}
+#tip .rn{font-weight:700}#tip .st{color:var(--muted)}
+#tip .c{display:flex;gap:6px;align-items:center}
+#tip .c .sw{width:10px;height:10px;border-radius:2px;flex:none}
+#tip .c.hv{font-weight:700}
+#tip .c .v{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
+#probe{position:absolute;width:0;height:0;overflow:hidden}
+#ctlb,.tch{display:none}
+@media(max-width:700px),(max-height:560px){
+  html,body{height:auto}
+  body{display:block;overflow:auto}
+  h1{font-size:18px}
+  header{padding:8px 10px 6px}
+  #ctlb{display:inline-flex;align-items:center;margin-left:auto;min-height:40px}
+  section{gap:6px 10px;padding:5px 10px}
+  #bar,#bar2,#leg{display:none}
+  body.ctl #bar,body.ctl #bar2,body.ctl #leg{display:flex}
+  #leg{max-height:40vh}
+  #ovw{padding:4px 10px 2px}
+  #main{overflow:visible;min-height:0}
+  #cv{touch-action:pan-y}
+  #hint .tch{display:inline}
+  #hint{padding:4px 10px 12px}
+}
+@media(pointer:coarse){#cv{touch-action:pan-y}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}

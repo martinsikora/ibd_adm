@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="claude:search" content="An interactive browser of ancestry mixture-model barplots: one stacked bar per individual, with several model fits stacked as tracks on a shared axis. Zoom and pan along the strip, highlight ancestry components by clicking them, and regroup or re-sort individuals by metadata such as cluster, group, age or data quality. It resembles an ADMIXTURE or STRUCTURE plot viewer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="browser.css">
+</head>
+<body>
+<header id="top">
+  <h1 id="ttl">{{TITLE}}</h1>
+  <p id="sub">Loading data…</p>
+  <button id="ctlb" type="button" aria-expanded="false" aria-controls="bar bar2 leg">Controls</button>
+</header>
+
+<section id="bar" aria-label="Controls">
+  <div class="grp">
+    <label for="gby">Group by</label>
+    <select id="gby"></select>
+    <label for="subby">then by</label>
+    <select id="subby"><option value="none">None</option></select>
+    <label for="subby2">then by</label>
+    <select id="subby2"><option value="none">None</option></select>
+    <label for="gord">Group order</label>
+    <select id="gord">
+      <option value="plot">As in plots</option>
+      <option value="name">Name</option>
+      <option value="size">Size</option>
+      <option value="age">Mean age, oldest first</option>
+      <option value="dom">Main component</option>
+    </select>
+  </div>
+  <div class="grp">
+    <label for="sby">Order within groups</label>
+    <select id="sby"></select>
+    <button id="sdir" type="button" title="Reverse the order within groups" aria-label="Reverse order">↓</button>
+    <label for="srun">using fit</label>
+    <select id="srun"></select>
+  </div>
+  <div class="grp">
+    <span class="lab">Show</span>
+    <span id="qual" class="chips"></span>
+    <span id="kind" class="chips"></span>
+  </div>
+  <div class="grp">
+    <label for="q">Find</label>
+    <input id="q" type="search" placeholder="Sample, group or cluster" autocomplete="off">
+    <span id="qn" class="muted"></span>
+  </div>
+</section>
+
+<section id="bar2" aria-label="Tracks and zoom">
+  <div class="grp">
+    <span class="lab">Fits</span>
+    <span id="runs" class="chips"></span>
+  </div>
+  <div class="grp" id="diffbox">
+    <label class="chk"><input id="dif" type="checkbox"> Difference</label>
+    <select id="difa" aria-label="First fit"></select>
+    <span>−</span>
+    <select id="difb" aria-label="Second fit"></select>
+  </div>
+  <div class="grp">
+    <span class="lab">Zoom</span>
+    <button id="zout" type="button" aria-label="Zoom out">−</button>
+    <button id="zin" type="button" aria-label="Zoom in">+</button>
+    <button id="zplot" type="button" title="Bar width of the PDF plots">Plot scale</button>
+    <button id="zfit" type="button">Fit all</button>
+  </div>
+  <div class="grp">
+    <label for="th">Track height</label>
+    <input id="th" type="range" min="60" max="400" step="10" value="0">
+  </div>
+</section>
+
+<section id="leg" aria-label="Ancestry components">
+  <span class="lab">Components <span class="muted">click to highlight</span></span>
+  <span id="chips"></span>
+  <button id="clr" type="button" hidden>Clear highlight</button>
+</section>
+
+<div id="ovw"><canvas id="ov" aria-label="Overview of all samples; click or drag to move"></canvas></div>
+<div id="main"><canvas id="cv" tabindex="0" aria-label="Barplot tracks"></canvas></div>
+<p id="hint" class="muted"><span class="tch">On a touch screen: drag sideways to pan, pinch to zoom, tap a bar for details, highlight from the component list under Controls. </span>Scroll to zoom at the pointer, drag or shift-scroll to pan, click a bar segment or component to highlight it, click a group label to zoom to that group. Keys: ← → pan, + − zoom, 0 fit, Esc clear.</p>
+<div id="tip" role="tooltip" hidden></div>
+<span id="probe" aria-hidden="true"></span>
+
+<script src="browser.js"></script>
+</body>
+</html>
