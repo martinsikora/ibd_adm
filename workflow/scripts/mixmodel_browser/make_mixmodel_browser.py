@@ -253,7 +253,10 @@ def main():
                 rows.append(0)
                 continue
             stv = [rnd(st[c].iat[i], STATS[c]) for c in r["stats"]]
-            rows.append([pv[i].tolist(), sv[i].tolist(), stv])
+            # sparse: flat [k, value, k, value, ...] for non-zero entries only
+            kp, ks = np.flatnonzero(pv[i]), np.flatnonzero(sv[i])
+            rows.append([np.column_stack([kp, pv[i][kp]]).ravel().tolist(),
+                         np.column_stack([ks, sv[i][ks]]).ravel().tolist(), stv])
         run_rows.append(rows)
         hruns.append(dict(label=r["label"], sources=[src_idx[s] for s in r["srcs"]],
                           stats=r["stats"], n=int(present.sum())))
@@ -263,6 +266,7 @@ def main():
         generated=datetime.date.today().isoformat(),
         runs=hruns, sources=sources, facets=used_facets, cols=cols, roles=roles,
         minP=a.min_p,
+        enc="sparse",
         quality=(f"high = flag '{a.pass_flag}', or {a.gp_col} > {a.gp_min} "
                  f"(present-day samples without GP count as high); "
                  f"risky flag = flag contains {a.risky_flags.replace(',', ', ')}; "

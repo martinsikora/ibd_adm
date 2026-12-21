@@ -1,6 +1,8 @@
 /* Mixture-model barplot browser. Data: [header, row, row, ...] with one row per
    sample in plot order: [id, label, facet, isSource, [meta...], [run...]],
-   run = 0 (absent) or [[p per mille...], [se per mille...], [stats...]]. */
+   run = 0 (absent) or [[p per mille...], [se per mille...], [stats...]]; with
+   header enc 'sparse' the first two lists are flat [k, value, ...] pairs holding
+   only the non-zero entries. */
 {
 'use strict';
 const $ = i => document.getElementById(i);
@@ -66,6 +68,7 @@ function ingest(arr) {
       has: new Uint8Array(N), ST: new Float32Array(N * ns).fill(NaN),
       ri: r.stats.indexOf('res_norm')};
   });
+  const sparse = H.enc === 'sparse';
   for (let i = 0; i < N; i++) {
     const row = arr[i + 1];
     ids[i] = row[0]; labels[i] = row[1]; facet[i] = row[2]; isSrc[i] = row[3];
@@ -78,7 +81,13 @@ function ingest(arr) {
       const R = RUNS[r], o = i * R.K;
       R.has[i] = 1;
       let t = 0;
-      for (let k = 0; k < R.K; k++) { R.P[o + k] = x[0][k]; R.SE[o + k] = x[1][k]; t += x[0][k]; }
+      if (sparse) {  // flat [k, value, ...] pairs of non-zero entries
+        const p = x[0], se = x[1];
+        for (let j = 0; j < p.length; j += 2) { R.P[o + p[j]] = p[j + 1]; t += p[j + 1]; }
+        for (let j = 0; j < se.length; j += 2) R.SE[o + se[j]] = se[j + 1];
+      } else {
+        for (let k = 0; k < R.K; k++) { R.P[o + k] = x[0][k]; R.SE[o + k] = x[1][k]; t += x[0][k]; }
+      }
       R.tot[i] = t;
       for (let s = 0; s < R.ns; s++) R.ST[i * R.ns + s] = x[2][s] ?? NaN;
     }
