@@ -886,14 +886,22 @@ function bind() {
   $('q').addEventListener('input', () => { if (!$('q').value) $('qn').textContent = ''; });
 
   const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  // Plain vertical wheel is left to the browser, so the tracks scroll like a page.
+  // Ctrl/Cmd + wheel (and trackpad pinch, which arrives as ctrl + wheel) zooms at
+  // the pointer; horizontal swipes and Shift + wheel pan.
   cv.addEventListener('wheel', e => {
-    e.preventDefault(); tip.hidden = true;
+    tip.hidden = true;
     const [sx] = pos(e);
     let dx = e.deltaX, dy = e.deltaY;
     if (e.deltaMode === 1) { dx *= 16; dy *= 16; }
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      // pinch sends small deltas, a mouse notch about 100
+      zoomAt(Math.exp(-dy * (Math.abs(dy) < 40 ? 0.01 : 0.0025)), sx);
+      return;
+    }
     if (e.shiftKey && !dx) { dx = dy; dy = 0; }
-    if (Math.abs(dx) > Math.abs(dy)) { x0 += dx; clampX(); req(); }
-    else zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0025)), sx);
+    if (Math.abs(dx) > Math.abs(dy)) { e.preventDefault(); x0 += dx; clampX(); req(); }
   }, {passive: false});
   let drag = null, pinch = null;
   const pts = new Map();
