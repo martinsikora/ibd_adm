@@ -40,6 +40,8 @@ DEFAULT_META = [
     "dp_avg_target", "gp_avg_all", "gp_avg_target", "flag", "flag_detail",
     "cluster_alias_tier1", "cluster_alias_tier2", "cluster_alias_tier3",
     "cluster_assignment", "hg_mt", "hg_y_major",
+    "linguistic_family", "linguistic_macrogroup", "linguistic_branch",
+    "ecoregion", "biome", "realm",
 ]
 
 LABELS = {
@@ -52,6 +54,9 @@ LABELS = {
     "cluster_alias_tier1": "Cluster tier 1", "cluster_alias_tier2": "Cluster tier 2",
     "cluster_alias_tier3": "Cluster tier 3", "cluster_assignment": "Cluster assignment",
     "hg_mt": "mtDNA", "hg_y_major": "Y haplogroup", "quality": "Quality",
+    "linguistic_family": "Language family", "linguistic_macrogroup": "Language macrogroup",
+    "linguistic_branch": "Language branch", "ecoregion": "Ecoregion", "biome": "Biome",
+    "realm": "Biogeographic realm",
 }
 
 # decimals kept for numeric columns (default 4)
