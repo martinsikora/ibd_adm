@@ -10,7 +10,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 Overpass,syste
   display:flex;flex-direction:column;overflow:hidden}
 header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;padding:10px 16px 6px}
 h1{font-size:22px;line-height:1.1;margin:0;font-weight:700}
-#sub{margin:0;color:var(--muted);font-size:14px}
+#sub{margin:0;color:var(--muted);font-size:14px;flex:1 1 20em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 section{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:5px 16px;border-top:1px solid var(--line)}
 #bar,#bar2{background:var(--panel)}
 .grp{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
@@ -54,13 +54,17 @@ button:hover,select:hover{border-color:var(--muted)}
 #tip .c.hv{font-weight:700}
 #tip .c .v{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
 #probe{position:absolute;width:0;height:0;overflow:hidden}
-#ctlb,.tch{display:none}
+#ctlb{margin-left:auto}
+#runs{max-height:64px;overflow-y:auto}
+.tch{display:none}
+@media(min-width:701px) and (min-height:561px){body.ctlhide #bar,body.ctlhide #bar2,body.ctlhide #leg{display:none}}
 @media(max-width:700px),(max-height:560px){
   html,body{height:auto}
   body{display:block;overflow:auto}
   h1{font-size:18px}
   header{padding:8px 10px 6px}
-  #ctlb{display:inline-flex;align-items:center;margin-left:auto;min-height:40px}
+  #ctlb{display:inline-flex;align-items:center;min-height:40px}
+  #sub{white-space:normal}
   section{gap:6px 10px;padding:5px 10px}
   #bar,#bar2,#leg{display:none}
   body.ctl #bar,body.ctl #bar2,body.ctl #leg{display:flex}

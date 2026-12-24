@@ -1,5 +1,7 @@
 /* Mixture-model barplot browser. Data: [header, row, row, ...] with one row per
    sample in plot order: [id, label, facet, isSource, [meta...], [run...]],
+   isSource = 0/1 for the same role in every fit, or the list of fit indices
+   where the sample is a fitted source,
    run = 0 (absent) or [[p per mille...], [se per mille...], [stats...]]; with
    header enc 'sparse' the first two lists are flat [k, value, ...] pairs holding
    only the non-zero entries. */
@@ -14,7 +16,7 @@ let HB = 176, SB = 92;
 const MB = 20;        // horizontal label row per upper grouping level
 const LB = 20, RS = 10, TG = 8;   // header, sample labels, track label, residual strip, gap
 
-let H, N = 0, ids, labels, facet, isSrc, M, RUNS, SRC, colIdx = {};
+let H, N = 0, ids, labels, facet, isSrc, srcVar = false, M, RUNS, SRC, colIdx = {};
 // LV[d]: groups at nesting level d ({label, s, e, parent}); LI[d][j]: group of position j at level d
 let ord = new Int32Array(0), grp = new Int32Array(0), c1 = new Int32Array(0), c2 = new Int32Array(0), posOf, G = [], n = 0;
 let LV = [[]], LI = [grp], KEYS = ['facet'];
@@ -65,13 +67,16 @@ function ingest(arr) {
     return {label: r.label, src: r.sources, K, ns, stats: r.stats, col: RUNCOL[ri % RUNCOL.length],
       loc: new Map(r.sources.map((g, k) => [g, k])),
       P: new Uint16Array(N * K), SE: new Uint16Array(N * K), tot: new Uint16Array(N),
-      has: new Uint8Array(N), ST: new Float32Array(N * ns).fill(NaN),
+      has: new Uint8Array(N), S: new Uint8Array(N), ST: new Float32Array(N * ns).fill(NaN),
       ri: r.stats.indexOf('res_norm')};
   });
   const sparse = H.enc === 'sparse';
   for (let i = 0; i < N; i++) {
     const row = arr[i + 1];
-    ids[i] = row[0]; labels[i] = row[1]; facet[i] = row[2]; isSrc[i] = row[3];
+    ids[i] = row[0]; labels[i] = row[1]; facet[i] = row[2];
+    const sf = row[3];   // source in all fits (1), none (0), or in the listed fits
+    if (Array.isArray(sf)) { srcVar = true; isSrc[i] = sf.length ? 1 : 0; for (const r of sf) RUNS[r].S[i] = 1; }
+    else { isSrc[i] = sf; if (sf) for (const R of RUNS) R.S[i] = 1; }
     const mv = row[4];
     for (let c = 0; c < M.length; c++) M[c][i] = mv[c];
     const rr = row[5];
@@ -163,7 +168,7 @@ function setupOptions() {
   const kinds = [];
   if (role('modern') >= 0) kinds.push(['ancient', 'Ancient'], ['modern', 'Present-day']);
   if (isSrc.some(x => x)) kinds.push(['target', 'Targets'], ['source', 'Fitted sources']);
-  $('kind').innerHTML = kinds.map(([k, l]) => `<button type="button" class="chip" data-k="${k}" aria-pressed="${st.kind[k]}">${l}</button>`).join('');
+  $('kind').innerHTML = kinds.map(([k, l]) => `<button type="button" class="chip" data-k="${k}" aria-pressed="${st.kind[k]}"${k === 'source' && srcVar ? ' title="Samples that are a fitted source in at least one fit"' : k === 'target' && srcVar ? ' title="Samples that are never a fitted source"' : ''}>${l}</button>`).join('');
 
   if (st.runOn.length !== RUNS.length) { st.runOn = RUNS.map(() => true); st.runOrder = RUNS.map((_, r) => r); }
   if (RUNS.length < 2) { $('diffbox').hidden = true; st.dif = false; }
@@ -417,7 +422,12 @@ function resolveColours() {
 }
 
 /* ---------- drawing ---------- */
-let pending = false, flash = null;
+let pending = false, flash = null, hOff = 0;  // hOff: header offset, keeps it pinned while scrolling
+function headerOffset() {
+  // top of the visible area in canvas coordinates: #main scrolls on large screens, the page on phones
+  const top = smallMQ.matches ? 0 : $('main').getBoundingClientRect().top;
+  return Math.max(0, Math.min(top - cv.getBoundingClientRect().top, layout.sbY - HB));
+}
 function req() { if (!pending) { pending = true; requestAnimationFrame(draw); } }
 const measureCache = new Map();
 function fitText(c, s, max) {
@@ -469,10 +479,16 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, Hc);
   const cols = columns();
-  drawHeader(cols);
   for (const t of layout.tracks) drawRun(t, cols);
   if (layout.diff) drawDiff(layout.diff, cols);
   drawSampleLabels(cols);
+  // group labels last, at the top of the visible area, so they stay in view
+  hOff = headerOffset();
+  ctx.save(); ctx.translate(0, hOff);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, HB);
+  if (hOff > 0) { ctx.fillStyle = C.line; ctx.fillRect(0, HB - 1, W, 1); }
+  drawHeader(cols);
+  ctx.restore();
   if (flash && performance.now() < flash.until && posOf[flash.i] >= 0) {
     const j = posOf[flash.i], x = X(j);
     ctx.strokeStyle = C.acc; ctx.lineWidth = 2;
@@ -578,7 +594,7 @@ function drawRun(t, cols) {
   if (bw >= 7) { ctx.font = '600 11px Overpass, system-ui, sans-serif'; ctx.textAlign = 'center'; }
   for (let i = 0; i < m; i++) {
     const s = ord[sid[i]];
-    if (!isSrc[s]) continue;
+    if (!R.S[s]) continue;
     if (bw >= 7) {
       const cx = xs[i] + ws[i] / 2;
       ctx.fillStyle = C.bg; ctx.globalAlpha = 0.75; ctx.fillRect(cx - 5, y + h / 2 - 7, 10, 14);
@@ -705,9 +721,10 @@ function hit(sx, sy) {
   if (j < 0) return out;
   out.g = grp[j];
   const inBar = sx <= X(j) + Math.max(bw, 1) + 0.5;
-  if (sy < HB) {
+  if (sy >= hOff && sy < hOff + HB) {
     out.zone = 'head';
     const D = LV.length;
+    sy -= hOff;
     out.lv = sy < 4 + (D - 1) * MB ? Math.max(0, Math.min(D - 2, Math.floor((sy - 4) / MB))) : D - 1;
     out.node = LI[out.lv][j];
     return out;
@@ -741,7 +758,12 @@ function tipHTML(o) {
     return `<div class="h">${path.join(' › ')}</div><div>${(g.e - g.s).toLocaleString()} samples${kids ? ` in ${kids} subgroups` : ''}. Click to zoom.</div>`;
   }
   const s = o.s;
-  let h = `<div class="h"><b>${esc(ids[s])}</b>${labels[s] ? ' · ' + esc(labels[s]) : ''}${isSrc[s] ? ' · fitted source' : ''}</div><dl>`;
+  let srcTxt = '';
+  if (isSrc[s]) {
+    const k = RUNS.filter(R => R.S[s] && R.has[s]).length, n = RUNS.filter(R => R.has[s]).length;
+    srcTxt = k === n ? ' · fitted source' : ` · fitted source in ${k} of ${n} fits`;
+  }
+  let h = `<div class="h"><b>${esc(ids[s])}</b>${labels[s] ? ' · ' + esc(labels[s]) : ''}${srcTxt}</div><dl>`;
   h += `<dt>Cluster</dt><dd>${esc(facetName(s))}</dd>`;
   const lat = role('lat'), lon = role('lon');
   H.cols.forEach((c, ci) => {
@@ -753,11 +775,16 @@ function tipHTML(o) {
     h += `<dt>${esc(c.label)}</dt><dd>${esc(fmt(ci, v))}</dd>`;
   });
   h += '</dl>';
-  for (const r of visRuns()) {
+  // proportions only for the fit under the pointer (both fits on the difference track)
+  const show = o.zone === 'run' ? [o.run]
+    : o.zone === 'diff' && layout.diff ? [layout.diff.a, layout.diff.b] : [];
+  if (!show.length) h += '<div class="run st">Point at a track to see its proportions.</div>';
+  for (const r of show) {
     const R = RUNS[r];
     h += `<div class="run"><span class="rn" style="color:${R.col}">${esc(R.label)}</span> `;
     if (!R.has[s]) { h += '<span class="st">not in this fit</span></div>'; continue; }
     const sts = R.stats.map((k, i) => { const v = R.ST[s * R.ns + i]; return Number.isFinite(v) ? `${k} ${v}` : ''; }).filter(Boolean);
+    if (R.S[s] && srcVar) sts.unshift('source in this fit');
     h += `<span class="st">${esc(sts.join(' · '))}</span>`;
     const comp = [];
     for (let k = 0; k < R.K; k++) { const f = frac(R, s, k); if (f >= 0.01 || hl.includes(R.src[k])) comp.push([k, f]); }
@@ -794,9 +821,11 @@ function clearHl() { hl = []; renderLegend(); if (st.sby === 'hl') rebuild(); el
 
 /* ---------- status, search, persistence ---------- */
 function status() {
-  const vr = RUNS.map(R => `${R.label} ${R.src.length} sources`).join(', ');
+  const full = RUNS.map(R => `${R.label} ${R.src.length} sources`).join(', ');
+  const ks = RUNS.map(R => R.src.length);
+  const vr = RUNS.length > 3 ? `${RUNS.length} fits (${Math.min(...ks)}–${Math.max(...ks)} sources)` : full;
   $('sub').textContent = `${n.toLocaleString()} of ${N.toLocaleString()} samples in ${LV.map((L, d) => `${L.length.toLocaleString()} ${['group', 'subgroup', 'third-level group'][d]}${L.length === 1 ? '' : 's'}`).join(', ')} · ${vr} · built ${H.generated}`;
-  $('sub').title = (H.files || []).join(', ');
+  $('sub').title = full + '\n' + (H.files || []).join(', ');
 }
 let found = [], fi = -1, lastQ = '';
 function find() {
@@ -830,7 +859,7 @@ function restore() {
   try {
     const o = JSON.parse(localStorage.getItem(KEY()) || 'null');
     if (!o) return;
-    for (const k of ['gby', 'sub', 'sub2', 'gord', 'sby', 'rev', 'dif', 'th']) if (k in o) st[k] = o[k];
+    for (const k of ['gby', 'sub', 'sub2', 'gord', 'sby', 'rev', 'dif', 'th', 'hideCtl']) if (k in o) st[k] = o[k];
     if (o.qual) st.qual = o.qual;
     if (o.kind) Object.assign(st.kind, o.kind);
     if (o.srun < RUNS.length) st.srun = o.srun;
@@ -880,12 +909,23 @@ function bind() {
   $('th').addEventListener('input', e => { st.th = +e.target.value; doLayout(); req(); save(); });
   $('chips').addEventListener('click', e => { const b = e.target.closest('[data-g]'); if (b) toggleHl(+b.dataset.g); });
   $('clr').addEventListener('click', clearHl);
+  // phones: controls start hidden (body.ctl shows them); larger screens: they start
+  // shown and the choice is remembered (body.ctlhide hides them)
+  const ctlLabel = () => {
+    const open = smallMQ.matches ? document.body.classList.contains('ctl') : !st.hideCtl;
+    document.body.classList.toggle('ctlhide', !!st.hideCtl);
+    $('ctlb').setAttribute('aria-expanded', open);
+    $('ctlb').textContent = open ? 'Hide controls' : (smallMQ.matches ? 'Controls' : 'Show controls');
+  };
   $('ctlb').addEventListener('click', () => {
-    const on = document.body.classList.toggle('ctl');
-    $('ctlb').setAttribute('aria-expanded', on);
-    $('ctlb').textContent = on ? 'Hide controls' : 'Controls';
+    if (smallMQ.matches) document.body.classList.toggle('ctl');
+    else { st.hideCtl = !st.hideCtl; save(); }
+    ctlLabel(); doLayout(); drawOverview(); req();
   });
-  smallMQ.addEventListener('change', () => { doLayout(); drawOverview(); req(); });
+  ctlLabel();
+  smallMQ.addEventListener('change', () => { ctlLabel(); doLayout(); drawOverview(); req(); });
+  $('main').addEventListener('scroll', () => { tip.hidden = true; req(); }, {passive: true});
+  addEventListener('scroll', () => { if (smallMQ.matches) req(); }, {passive: true});
   document.addEventListener('pointerdown', e => { if (e.target !== cv) tip.hidden = true; });
   $('zin').addEventListener('click', () => zoomAt(1.6, W / 2));
   $('zout').addEventListener('click', () => zoomAt(1 / 1.6, W / 2));

@@ -277,7 +277,19 @@ def main():
     lines = [json.dumps(header, separators=(",", ":"))]
     labels = info.label.fillna("").tolist()
     facets = [facet_idx.get(p, -1) for p in info.pop_id.tolist()]
-    is_src = (info.group == "source").astype(int).tolist()
+    # source flag per fit: 0/1 when a sample has the same role in every fit it is in,
+    # otherwise the list of fit indices where it is a fitted source
+    grp = pd.DataFrame({ri: (r["info"]["group"].reindex(ids) if "group" in r["info"]
+                             else pd.Series(np.nan, index=ids))
+                        for ri, r in enumerate(runs)})
+    src_m, has_m = (grp == "source").to_numpy(), grp.notna().to_numpy()
+    is_src = []
+    for i in range(len(ids)):
+        k = np.flatnonzero(src_m[i])
+        is_src.append(0 if not len(k) else 1 if len(k) == has_m[i].sum() else k.tolist())
+    nvar = sum(isinstance(x, list) for x in is_src)
+    if nvar:
+        log(f"{nvar} samples are fitted sources in some fits only")
     for i, sid in enumerate(ids):
         row = [sid, labels[i], facets[i], is_src[i], [e[i] for e in enc],
                [rr[i] for rr in run_rows]]
