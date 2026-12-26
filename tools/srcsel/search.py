@@ -14,6 +14,8 @@ import time
 
 import numpy as np
 
+from model import EMPTY_LL
+
 PB = None  # the Problem, shared with forked workers
 MIN_GAIN = 1e-9  # smaller score changes are rounding error: no addition or swap
 
@@ -137,7 +139,7 @@ class Search:
         if S:
             LL, CO = self.full_fit(S)
         else:
-            LL, CO = np.full((pb.n, 2), -50.0), np.zeros((pb.n, 0))
+            LL, CO = np.full((pb.n, 2), EMPTY_LL), np.zeros((pb.n, 0))
         while len(S) < self.kmin:
             c, g = self.add_best(S, LL)
             if c is None or g <= MIN_GAIN:
