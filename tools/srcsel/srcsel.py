@@ -7,6 +7,7 @@ Subcommands
   run        select sources (or fit a fixed set) and summarise the path
   summarise  redo the model choice of a run with other levels
   plot       barplots of a run's chosen models
+  progression  source-age slices: mean weights per floor and target group
 
 See tools/srcsel/README.md for inputs, model and outputs.
 """
@@ -158,6 +159,11 @@ def cmd_plot(a):
                  tuple(_names(a.rules)), a.title, a.max_width, block_order=a.block_order)
 
 
+def cmd_progression(a):
+    plot.progression(a.run, a.out or os.path.join(a.run, "progression.png"), a.by, a.rule, a.groups, a.title,
+                     a.block_order, a.ncols)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(required=True)
@@ -228,6 +234,17 @@ def main():
     p.add_argument("--title", default="")
     p.add_argument("--max-width", type=int, default=230)
     p.set_defaults(func=cmd_plot)
+
+    p = sub.add_parser("progression", help="source-age slices: mean weights per floor and target group")
+    p.add_argument("--run", required=True, help="output folder of a run with --slices")
+    p.add_argument("--out")
+    p.add_argument("--by", help="targets.tsv column grouping the targets into panels")
+    p.add_argument("--rule", default="2-SE", help="model of each floor (a levels.tsv rule)")
+    p.add_argument("--groups", help="table: source, group [, color]")
+    p.add_argument("--block-order", help="order panels by their mean of this targets.tsv column ('col:desc' descending)")
+    p.add_argument("--ncols", type=int, default=2)
+    p.add_argument("--title", default="")
+    p.set_defaults(func=cmd_progression)
 
     a = ap.parse_args()
     a.func(a)

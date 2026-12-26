@@ -89,7 +89,9 @@ jackknife). `levels.tsv` lists best, 1- to 4-SE (`--levels`) and any sizes in `-
   only source members at least that old (on top of the time rule). Run from old to young floors,
   the chosen sources show how the targets' ancestry moves from distal to proximate sources as
   younger sources become available. Each floor goes to `<out>/floor_<age>/`; `slices_levels.tsv`
-  and `slices_block_means.tsv` collect the chosen models.
+  and `slices_block_means.tsv` collect the chosen models. `srcsel.py progression --run <out> --by <targets column>`
+  draws them: one panel per target group, one bar per floor (old to young) with the group's mean weights in the
+  floor's 2-SE model (`--rule`), over the targets that have a usable source at that floor.
 
 ## Member curation
 
