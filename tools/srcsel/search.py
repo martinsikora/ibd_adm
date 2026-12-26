@@ -15,6 +15,7 @@ import time
 import numpy as np
 
 PB = None  # the Problem, shared with forked workers
+MIN_GAIN = 1e-9  # smaller score changes are rounding error: no addition or swap
 
 
 def _w_full(args):
@@ -115,7 +116,7 @@ class Search:
                         for sp, cands in self.screen_swaps(S, CO, top).items() for c in cands]
                 R = self.run_jobs(jobs, LL.mean(1))
                 best = max(R, key=R.get) if R else None
-                if best is not None and R[best] > 1e-9:
+                if best is not None and R[best] > MIN_GAIN:
                     break
             else:
                 return S, LL, CO, n_sw
@@ -139,7 +140,7 @@ class Search:
             LL, CO = np.full((pb.n, 2), -50.0), np.zeros((pb.n, 0))
         while len(S) < self.kmin:
             c, g = self.add_best(S, LL)
-            if c is None:
+            if c is None or g <= MIN_GAIN:
                 break
             S = S + [c]
             LL, CO = self.full_fit(S)
@@ -153,8 +154,8 @@ class Search:
             if K >= self.kmax:
                 break
             c, g = self.add_best(S, LL)
-            if c is None or g <= 0:
-                self.say(f"K {K + 1}: best addition gain {g:.3g} <= 0, stop")
+            if c is None or g <= MIN_GAIN:
+                self.say(f"K {K + 1}: best addition gain {g:.3g} <= {MIN_GAIN}, stop")
                 if not conf:  # the final model gets the wide pass
                     S, LL, CO, nsw2 = self.swap_search(S, LL, CO, True)
                     record(K, S, LL, CO, nsw + nsw2, True)
