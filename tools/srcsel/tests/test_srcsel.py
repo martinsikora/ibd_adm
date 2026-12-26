@@ -122,3 +122,13 @@ def test_slices_floor_limits_members(data):
     S = pd.read_csv(data / "sources.tsv", sep="\t")
     assert model.Problem(pal, T, S, model.Rule(floor=2050)).CNT.max() == 3
     assert model.Problem(pal, T, S, model.Rule(floor=2000)).CNT.max() == NMEM
+
+
+def test_slices_have_no_cap(data):
+    out = data / "run_slices_nocap"
+    _run(data, out, "--slices", "2050", "--kmax", "2")
+    import json
+    assert json.load(open(out / "floor_2050" / "run.json"))["cap_used"] is None
+    out = data / "run_cap"
+    _run(data, out, "--kmax", "2")
+    assert json.load(open(out / "run.json"))["cap_used"] == 3300

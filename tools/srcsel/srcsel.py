@@ -81,7 +81,7 @@ def run_one(pal, T, S, rule, a, out):
     info["n_users"] = [len(pb.USERS[pos[s]]) for s in info.index]
     info.to_csv(os.path.join(out, "sources_used.tsv"), sep="\t")
     S.to_csv(os.path.join(out, "sources_input.tsv"), sep="\t", index=False)
-    json.dump({k: v for k, v in vars(a).items() if k != "func"} | {"floor": rule.floor}, open(os.path.join(out, "run.json"), "w"), indent=1)
+    json.dump({k: v for k, v in vars(a).items() if k != "func"} | {"floor": rule.floor, "cap_used": rule.cap}, open(os.path.join(out, "run.json"), "w"), indent=1)
 
     rows, LLS, WS = [], [], {}
 
@@ -119,7 +119,8 @@ def run_one(pal, T, S, rule, a, out):
 def cmd_run(a):
     pal = P.Palettes(a.palettes)
     T, S = _read(a.targets), _read(a.sources)
-    rule = dict(gap=None if a.no_age_rule else a.gap, cap=a.cap, bin=a.bin, min_n=a.min_n)
+    cap = a.cap if a.cap is not None else (None if a.slices else 3300)   # slices: the floor sets how old sources may be
+    rule = dict(gap=None if a.no_age_rule else a.gap, cap=cap, bin=a.bin, min_n=a.min_n)
     if not a.slices:
         run_one(pal, T, S, model.Rule(**rule), a, a.out)
         return
@@ -201,7 +202,8 @@ def main():
     p.add_argument("--threads", type=int, default=8)
     g = p.add_argument_group("time rule")
     g.add_argument("--gap", type=float, default=300, help="members at least this much older than the target")
-    g.add_argument("--cap", type=float, default=3300, help="members at most this much older than the target")
+    g.add_argument("--cap", type=float, help="members at most this much older than the target "
+                   "(default 3300; with --slices no limit, the floor bounds the source ages)")
     g.add_argument("--bin", type=float, default=25, help="target age bin (years)")
     g.add_argument("--no-age-rule", action="store_true", help="every member is eligible for every target")
     g.add_argument("--min-n", type=int, default=3, help="eligible members a source needs")

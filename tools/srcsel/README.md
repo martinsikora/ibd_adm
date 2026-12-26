@@ -61,7 +61,8 @@ sum over keys of the mean over the key's targets. One deviation: `mixmodel_cv.R`
 column-normalised sources in its folds, `srcsel` the same raw-scale fit as the main model.
 
 **Time rule** (default on): a target may use members `--gap` (300) to `--cap` (3300) years older
-than itself. Targets are binned by age (`--bin`, 25 years) for speed, never loosening the rule.
+than itself. In slice mode there is no cap unless `--cap` is given: the floor sets how old the sources
+are, and every target is modelled at every floor. Targets are binned by age (`--bin`, 25 years) for speed, never loosening the rule.
 `--no-age-rule` makes every member eligible for every target.
 
 ## Search
