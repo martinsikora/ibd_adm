@@ -91,7 +91,8 @@ jackknife). `levels.tsv` lists best, 1- to 4-SE (`--levels`) and any sizes in `-
   younger sources become available. Each floor goes to `<out>/floor_<age>/`; `slices_levels.tsv`
   and `slices_block_means.tsv` collect the chosen models. `srcsel.py progression --run <out> --by <targets column>`
   draws them: one panel per target group, one bar per floor (old to young) with the group's mean weights in the
-  floor's 2-SE model (`--rule`), over the targets that have a usable source at that floor.
+  floor's 2-SE model (`--rule`), over the targets that have a usable source at that floor. With `--per-target` it draws instead one figure per
+  target group with the per-target barplots and mean bar of every floor (one row per floor, old to young).
 
 ## Member curation
 

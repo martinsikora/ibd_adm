@@ -55,24 +55,25 @@ def colours(w_max, groups=None):
     return COL, list(src.source), [Patch(color=cmaps[g](0.65), label=g) for g in glist if g in set(src.group)]
 
 
-def barplot(run_dir, out, blocks=None, order=None, groups=None, rules=("best", "1-SE", "2-SE", "4-SE"),
-            title="", max_width=230, legend_min=0.005, block_order=None):
-    L = pd.read_csv(os.path.join(run_dir, "levels.tsv"), sep="\t")
-    L = L[L.rule.isin(rules) | L.rule.str.startswith("K=")]
-    L = L.assign(o=L.rule.map({r: i for i, r in enumerate(rules)}).fillna(len(rules))).sort_values(["o", "K"]).drop_duplicates("step")
-    T = pd.read_csv(os.path.join(run_dir, "targets.tsv"), sep="\t", keep_default_na=False, na_values=[""])
-    LEV = [(f"{r.rule}\n{r.K} sources", int(r.step)) for r in L.itertuples()]
-    WM = {}
-    for name, k in LEV:
-        W = pd.read_csv(os.path.join(run_dir, f"weights_step{k}.tsv"), sep="\t").set_index("sample_id").drop(columns="key")
-        WM[name] = W.reindex(T.sample_id)
+def _load(run_dir, step, ids):
+    W = pd.read_csv(os.path.join(run_dir, f"weights_step{step}.tsv"), sep="\t").set_index("sample_id").drop(columns="key")
+    return W.reindex(ids).fillna(0)
 
-    COL, order_src, fam = colours({s: max(W[s].mean() if s in W else 0 for W in WM.values())
-                                   for s in set().union(*[set(W.columns) for W in WM.values()])}, groups)
-    src = pd.DataFrame({"source": order_src})
-    src["w_max"] = [max(W[s].mean() if s in W else 0 for W in WM.values()) for s in order_src]
 
-    # blocks and order
+def _w_max(ROWS):
+    """source -> largest mean weight in any row (over targets with a usable source)"""
+    out = {}
+    for _, X in ROWS:
+        X = X[X.sum(1) > 0]
+        for s, v in X.mean().items():
+            out[s] = max(out.get(s, 0.0), v)
+    return out
+
+
+def _draw(T, ROWS, COL, order_src, fam, out, blocks=None, order=None, block_order=None, head="", max_width=230,
+          legend_min=0.005, row_h=1.45):
+    """per-target stacked bars, one row per (name, weights) in ROWS, targets in blocks with a mean bar each.
+    The mean is over the block's targets with a usable source (non-zero weights)."""
     blk = T[blocks].astype(str) if blocks else pd.Series("all targets", index=T.index)
     T = T.assign(_blk=blk.values)
     keys = [c.split(":")[0] for c in (order or [])] or ["sample_id"]
@@ -92,35 +93,40 @@ def barplot(run_dir, out, blocks=None, order=None, groups=None, rules=("best", "
         cur.append(g)
     bands.append(cur)
     XW = max(sum(wid[x] for x in b) for b in bands) - GAP + 1
-    NL = len(LEV)
-    leg = src[src.w_max >= legend_min]
-    ncol = 3 if len(leg) > 12 else 2
-    HEAD, ROW, BGAP, LEGH = 1.5, 1.45, 0.55, 0.9 + 0.16 * np.ceil(len(leg) / ncol)
+    NL = len(ROWS)
+    wmax = _w_max(ROWS)
+    leg = [s for s in order_src if wmax.get(s, 0) >= legend_min]
+    values = NL <= 6                                  # per-row means in the legend; names only for many rows
     FW = max(14, XW * 0.075 + 2.2)
-    FH = HEAD + len(bands) * (NL * ROW + BGAP) + LEGH
+    per_col = 3.2 + (0.48 * NL if values else 0)     # inches a legend entry needs
+    ncol = max(1, min(4, int((FW - 1.8) / per_col), int(np.ceil(len(leg) / 3))))
+    HEAD, BGAP, LEGH = 1.5, 0.55, 0.9 + 0.16 * np.ceil(len(leg) / ncol)
+    FH = HEAD + len(bands) * (NL * row_h + BGAP) + LEGH
     plt.rcParams.update({"font.size": 8.5, "axes.edgecolor": INK2, "xtick.color": INK2, "ytick.color": INK2,
                          "axes.spines.top": False, "axes.spines.right": False})
     fig = plt.figure(figsize=(FW, FH))
     left, right = 1.6 / FW, 1 - 0.2 / FW
     y = FH - HEAD
     for band in bands:
-        for li, (lev, _) in enumerate(LEV):
-            y -= ROW
-            ax = fig.add_axes([left, (y + 0.25) / FH, right - left, (ROW - 0.35) / FH])
-            X = WM[lev]
+        for li, (lev, X) in enumerate(ROWS):
+            y -= row_h
+            ax = fig.add_axes([left, (y + 0.22) / FH, right - left, (row_h - 0.32) / FH])
             cols = [s for s in order_src if s in X.columns]
             x0 = 0
             for g in band:
                 ids = T[T._blk == g].sort_values(keys, ascending=asc).sample_id
                 Y = X.reindex(ids).fillna(0)
-                mean, bt, bot = Y.mean(), 0.0, np.zeros(len(ids))
+                cov = Y.sum(1) > 0
+                mean = Y[cov].mean() if cov.any() else Y.sum() * 0
+                bt, bot = 0.0, np.zeros(len(ids))
                 xs = x0 + 4.5 + np.arange(len(ids))
                 for s in cols:
                     if mean[s] > 0:
                         ax.bar(x0 + 1.5, mean[s], width=3, bottom=bt, color=COL[s], lw=0)
                         bt += mean[s]
-                    ax.bar(xs, Y[s].values, width=0.92, bottom=bot, color=COL[s], lw=0)
-                    bot += Y[s].values
+                    if Y[s].values.any():
+                        ax.bar(xs, Y[s].values, width=0.92, bottom=bot, color=COL[s], lw=0)
+                        bot += Y[s].values
                 if li == 0:
                     ax.text(x0, 1.04, f"{g}  (n {len(ids)})", fontsize=9.5, color=INK, va="bottom")
                 if li == NL - 1:
@@ -138,29 +144,78 @@ def barplot(run_dir, out, blocks=None, order=None, groups=None, rules=("best", "
 
     def fmt(v):
         return "  · " if pd.isna(v) or v == 0 else f"{v:.2f}"
-    rows = []
-    for s in leg.source:
-        vals = " ".join(fmt(WM[n][s].mean() if s in WM[n] else np.nan) for n, _ in LEV)
-        rows.append(Patch(color=COL[s], label=f"{s[:44]:<45s} {vals}"))
-    lax.legend(handles=rows, loc="upper left", bbox_to_anchor=(-0.06, 1), ncol=ncol, frameon=False, handlelength=1.2,
+    if values:
+        CV = [X[X.sum(1) > 0] for _, X in ROWS]
+        hand = [Patch(color=COL[s], label=f"{s[:44]:<45s} " + " ".join(fmt(X[s].mean() if s in X and len(X) else np.nan) for X in CV))
+                for s in leg]
+        ltitle = ("sources (mean weight over the targets with a usable source, per row: " + " | ".join(n.replace("\n", " ") for n, _ in ROWS)
+                  + ";  · = not in that model)")
+    else:
+        hand = [Patch(color=COL[s], label=s[:48]) for s in leg]
+        ltitle = f"sources with a mean weight >= {legend_min} in some row"
+    lax.legend(handles=hand, loc="upper left", bbox_to_anchor=(-0.06, 1), ncol=ncol, frameon=False, handlelength=1.2,
                columnspacing=1.5, prop={"family": "DejaVu Sans Mono", "size": 7.4}, alignment="left", title_fontsize=9,
-               title="sources (mean weight over all targets per level: " + " | ".join(n.replace("\n", " ") for n, _ in LEV)
-                     + ";  · = not in that model)")
+               title=ltitle)
     if fam:
         fig.legend(handles=fam, loc="upper left", bbox_to_anchor=(0.01, 1 - 0.45 / FH), ncol=len(fam), frameon=False, fontsize=9.5)
     srt = ", ".join(order) if order else "sample_id"
-    fig.suptitle((title + ". " if title else "") + f"Selected models at decreasing size; targets ordered by {srt}.",
-                 x=0.01, ha="left", fontsize=11, color=INK, y=1 - 0.12 / FH)
+    fig.suptitle("\n".join(textwrap.wrap(head + f" Targets ordered by {srt}.", int(FW * 10))),
+                 x=0.01, ha="left", fontsize=11, color=INK, y=1 - 0.1 / FH)
     fig.savefig(out, dpi=130)
     plt.close(fig)
+
+
+def barplot(run_dir, out, blocks=None, order=None, groups=None, rules=("best", "1-SE", "2-SE", "4-SE"),
+            title="", max_width=230, legend_min=0.005, block_order=None):
+    """the chosen models of one run, one row per level"""
+    L = pd.read_csv(os.path.join(run_dir, "levels.tsv"), sep="\t")
+    L = L[L.rule.isin(rules) | L.rule.str.startswith("K=")]
+    L = L.assign(o=L.rule.map({r: i for i, r in enumerate(rules)}).fillna(len(rules))).sort_values(["o", "K"]).drop_duplicates("step")
+    T = pd.read_csv(os.path.join(run_dir, "targets.tsv"), sep="\t", keep_default_na=False, na_values=[""])
+    ROWS = [(f"{r.rule}\n{r.K} sources", _load(run_dir, int(r.step), T.sample_id)) for r in L.itertuples()]
+    COL, order_src, fam = colours(_w_max(ROWS), groups)
+    _draw(T, ROWS, COL, order_src, fam, out, blocks, order, block_order,
+          (title + ". " if title else "") + "Selected models at decreasing size.", max_width, legend_min)
+
+
+def _floors(run_dir):
+    return sorted((int(d.split("_")[1]) for d in os.listdir(run_dir)          # finished floors
+                   if d.startswith("floor_") and os.path.exists(os.path.join(run_dir, d, "levels.tsv"))), reverse=True)
+
+
+def slice_barplots(run_dir, out_prefix, by=None, order=None, rule="2-SE", groups=None, title="", legend_min=0.01):
+    """source-age slices: one figure per target group (`by`), one row per floor (old to young) with the floor's
+    `rule` model; floors where none of the group's targets has a usable source are left out. Colours are the same
+    in all figures. Writes <out_prefix><group>.png"""
+    floors = _floors(run_dir)
+    T = pd.read_csv(os.path.join(run_dir, f"floor_{floors[0]}", "targets.tsv"), sep="\t", keep_default_na=False, na_values=[""])
+    ALL = []
+    for f in floors:
+        L = pd.read_csv(os.path.join(run_dir, f"floor_{f}", "levels.tsv"), sep="\t")
+        r = L[L.rule == rule].iloc[0]
+        ALL.append((f"{f} BP\n{int(r.K)} sources", _load(os.path.join(run_dir, f"floor_{f}"), int(r.step), T.sample_id)))
+    COL, order_src, fam = colours(_w_max(ALL), groups)
+    blk = T[by].astype(str) if by else pd.Series("all targets", index=T.index)
+    outs = []
+    for g in blk.unique():
+        Tg = T[(blk == g).values]
+        ROWS = [(n, X.reindex(Tg.sample_id)) for n, X in ALL if (X.reindex(Tg.sample_id).sum(1) > 0).any()]
+        if not ROWS:
+            continue
+        o = out_prefix + "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in g) + ".png"
+        _draw(Tg, [(n, X.loc[:, X.sum() > 0]) for n, X in ROWS], COL, order_src, fam, o, by, order, None,
+              (title + ". " if title else "") + f"{g}: {rule} model per source-age floor, old to young (floor and model "
+              "size at left; floors without a usable source for these targets left out).", max(230, len(Tg) + 20), legend_min,
+              row_h=1.05)
+        outs.append(o)
+    return outs
 
 
 def progression(run_dir, out, by=None, rule="2-SE", groups=None, title="", block_order=None, ncols=2, legend_min=0.02):
     """Source-age slices: one panel per target group (`by`, a targets.tsv column), one bar per floor from old to
     young: the group's mean weights in the floor's `rule` model, over its targets with a usable source at that floor.
     Writes the numbers next to the figure (<out stem>.tsv)."""
-    floors = sorted((int(d.split("_")[1]) for d in os.listdir(run_dir)          # finished floors
-                     if d.startswith("floor_") and os.path.exists(os.path.join(run_dir, d, "levels.tsv"))), reverse=True)
+    floors = _floors(run_dir)
     T = pd.read_csv(os.path.join(run_dir, f"floor_{floors[0]}", "targets.tsv"), sep="\t", keep_default_na=False, na_values=[""])
     T["_blk"] = T[by].astype(str) if by else "all targets"
     if block_order:

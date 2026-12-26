@@ -160,8 +160,13 @@ def cmd_plot(a):
 
 
 def cmd_progression(a):
-    plot.progression(a.run, a.out or os.path.join(a.run, "progression.png"), a.by, a.rule, a.groups, a.title,
-                     a.block_order, a.ncols)
+    if a.per_target:
+        for o in plot.slice_barplots(a.run, a.out or os.path.join(a.run, "slices_"), a.by, _names(a.order), a.rule,
+                                     a.groups, a.title):
+            print(o)
+    else:
+        plot.progression(a.run, a.out or os.path.join(a.run, "progression.png"), a.by, a.rule, a.groups, a.title,
+                         a.block_order, a.ncols)
 
 
 def main():
@@ -244,6 +249,9 @@ def main():
     p.add_argument("--block-order", help="order panels by their mean of this targets.tsv column ('col:desc' descending)")
     p.add_argument("--ncols", type=int, default=2)
     p.add_argument("--title", default="")
+    p.add_argument("--per-target", action="store_true",
+                   help="per-target barplots instead: one figure per group (--by), one row per floor; --out is a file prefix")
+    p.add_argument("--order", help="with --per-target: targets.tsv columns ordering the targets ('col:desc' descending)")
     p.set_defaults(func=cmd_progression)
 
     a = ap.parse_args()
