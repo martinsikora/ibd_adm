@@ -1,0 +1,127 @@
+# srcsel: source selection for IBD mixture models
+
+`srcsel` searches a large set of candidate sources for a small set that explains a group of
+target individuals well. The selection is best-subset (L0): the model of each size is optimized by
+exact additions and swaps, and the size is chosen with a standard-error rule on a held-out score.
+The tool works on the palettes of the `ibd_adm` workflow. It runs outside the Snakemake workflow and
+is meant for exploring source panels before they go into a `mixture_<set>.tsv`.
+
+```
+python tools/srcsel/srcsel.py palettes  ...   # palettes from the aggregation tables
+python tools/srcsel/srcsel.py members   ...   # optional: curate source members
+python tools/srcsel/srcsel.py run       ...   # select sources, summarise the path
+python tools/srcsel/srcsel.py plot      ...   # barplots of the chosen models
+```
+
+Needs numpy, scipy, pandas and matplotlib. Tests: `python -m pytest tools/srcsel/tests`.
+
+## Inputs
+
+**Palettes** (`srcsel.py palettes`): a palette is the total IBD (cM) an individual shares with each
+donor population. The selection fits on one half of the chromosomes and scores on the other
+(odd/even autosomes, as the `evenodd` folds of `mixmodel_cv.R`), so palettes are summed per half
+from the panel's aggregation tables, `aggregation/tables/{chrom}.{prefix}.ibd_pop.tsv.gz`:
+
+```
+srcsel.py palettes --tables-dir results/panels/PANEL/aggregation/tables --prefix PREFIX --out palettes.npz
+```
+
+The file also holds each individual's population (`pop_id1`). A target's own donor column (left out
+of the held-out score, as in `mixmodel_ibd.R`) is its population, or its population without the
+recipient-only suffix (`--recipient-suffix`, default `_r`); targets whose population is not a donor
+are fitted but not scored.
+
+**Targets** (`--targets`, tsv): `sample_id`, and optionally
+- `key`: the scoring unit; each key counts once in the score, as the mean over its targets
+  (default: the sample);
+- `age`: years before present, needed by the time rule;
+- `block`: jackknife unit for the standard errors, e.g. the site (default: the key).
+
+Other columns are kept and can be used by `plot`.
+
+**Sources** (`--sources`, tsv): `sample_id`, `source` (any grouping: a cluster, a cluster in a time
+window, a curated set), and optionally `age`, `latitude`, `longitude` (for the time rule and
+`members`) and `label` (description). A source needs at least `--min-n` (3) eligible members to be
+used by a target. An individual may be a target and a source member; it is never part of its own
+source palette.
+
+## Model and score
+
+The model is that of `workflow/scripts/r/mixmodel_ibd.R` on the raw palette scale:
+- a source's palette for a target is the mean raw palette of the source members eligible for that
+  target;
+- the target's palette is fitted by non-negative least squares, own donor column included;
+- weights are the coefficients normalised to sum to one.
+
+The score is the held-out multinomial log-likelihood of `mixmodel_cv.R` (`ll_test`): the
+weights fitted on one chromosome half predict the other half from the sources' palettes of that
+half, the target's own donor column is left out, and the prediction is mixed with the mean
+training palette of the targets at weight 1e-3. Both halves are averaged; the model score is the
+sum over keys of the mean over the key's targets. One deviation: `mixmodel_cv.R` fits
+column-normalised sources in its folds, `srcsel` the same raw-scale fit as the main model.
+
+**Time rule** (default on): a target may use members `--gap` (300) to `--cap` (3300) years older
+than itself. Targets are binned by age (`--bin`, 25 years) for speed, never loosening the rule.
+`--no-age-rule` makes every member eligible for every target.
+
+## Search
+
+For each model size K from `--kmin` (5) to `--kmax` (30):
+1. add the source that improves the score most (exact, over all candidates);
+2. swap search: for each selected source, rank the candidates by how well their palette matches the
+   targets' residual with that source taken out, evaluate the best `--screen` (25) exactly, take the
+   best improving swap, and repeat until none improves.
+
+A wider pass (`--screen-confirm`, 100 candidates) runs at the final K, and every `--confirm-every`
+sizes if set. The path stops early when no addition improves the score.
+
+**Model choice**: best = the size with the highest score. The m-SE model is the smallest size whose
+score is within m standard errors of the best (SE of the difference to the best, leave-one-block-out
+jackknife). `levels.tsv` lists best, 1- to 4-SE (`--levels`) and any sizes in `--fixed-k`.
+
+## Modes
+
+- **Selection** (default): as above.
+- **Fixed set** (`--fixed A,B,C` or `--fixed @file`): fit and score the given sources only, with the
+  same outputs, so a curated set can be compared to selected ones on the same score.
+- **Always included** (`--include A,B`): these sources are in every model and never swapped out.
+- **Source-age slices** (`--slices 5000,4500,4000,...`): one independent selection per floor, using
+  only source members at least that old (on top of the time rule). Run from old to young floors,
+  the chosen sources show how the targets' ancestry moves from distal to proximate sources as
+  younger sources become available. Each floor goes to `<out>/floor_<age>/`; `slices_levels.tsv`
+  and `slices_block_means.tsv` collect the chosen models.
+
+## Member curation
+
+`srcsel.py members` keeps sources coherent before selection, per source:
+1. **time** (`--max-age-dev`): members within this many years of the source's median age; with
+   `--mode split` the older and younger remainders become their own sources;
+2. **space** (`--max-km`): members within this distance of the source's median location;
+3. **palette** (`--mad-k`): members whose palette is far from the rest of the source. The distance is
+   the total variation distance between the member's normalised palette (all donor columns) and the
+   mean of the other members, minus half the distance between its own odd and even palettes
+   (sampling noise). Members above the source's median + k MAD are dropped.
+
+It writes the curated sources table and a report with every member's status.
+
+## Outputs of `run`
+
+| File | Content |
+|---|---|
+| `path.tsv` | per step: K, score, swaps, sources |
+| `ll.npy` | held-out ll per step x target x half |
+| `weights.npz` | per step: normalised weights, targets x sources |
+| `path_se.tsv`, `levels.tsv` | standard errors along the path; the chosen models |
+| `weights_step<k>.tsv` | per-target weights of each chosen model |
+| `block_means.tsv` | mean weights per block of each chosen model |
+| `targets.tsv`, `sources_used.tsv`, `sources_input.tsv`, `run.json`, `log.txt` | inputs and settings as used |
+
+`srcsel.py plot --run DIR --blocks COL --order COL --groups groups.tsv` draws the chosen models as
+per-target barplots, one row per model, in blocks of targets with a mean bar each. `groups.tsv`
+(`source`, `group`, optional `color`) colours sources by group.
+
+## Speed
+
+Each target's fit is solved through precomputed Gram matrices (the same least-squares problem,
+solved exactly), and only targets that can use a changed source are refitted. On 642 targets and
+328 candidate sources a path to K = 30 takes about 15 minutes on 10 cores.
