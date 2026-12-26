@@ -30,25 +30,30 @@ DIAG_TOL = 1e-7     # Cholesky accepted when min/max of diag(L) exceeds this
 class Rule:
     """Which members of a source a target may use.
 
-    gap, cap: members must be gap..cap years older than the target (cap None = no limit); targets
-    are binned by age (bin years; the bin's upper edge sets the lower bound, its lower edge the
-    cap, so the rule is never looser than per target). gap None switches the age rule off.
-    floor: only members at least this old (source-age slices). min_n: a source needs at least
-    min_n eligible members to be usable by a target."""
+    gap, cap: members must be gap..cap years older than the target; the age rule is off when both
+    are None, a missing gap is 0 and a missing cap no limit. Targets are binned by age (bin years;
+    the bin's upper edge sets the lower bound, its lower edge the cap, so the rule is never looser
+    than per target). floor: only members at least this old (source-age slices). min_n: a source
+    needs at least min_n eligible members to be usable by a target."""
 
-    def __init__(self, gap=300, cap=3300, bin=25, floor=None, min_n=3):
+    def __init__(self, gap=None, cap=None, bin=25, floor=None, min_n=3):
         self.gap, self.cap, self.bin, self.floor, self.min_n = gap, cap, bin, floor, min_n
+
+    @property
+    def on(self):
+        return self.gap is not None or self.cap is not None
 
     def patterns(self, target_age, member_age):
         """eligibility patterns (patterns x members) and each target's pattern index"""
         n, m = len(target_age), len(member_age)
         base = np.ones(m, bool) if self.floor is None else member_age >= self.floor
-        if self.gap is None:
+        if not self.on:
             return base[None, :], np.zeros(n, int)
         tb = np.floor(target_age / self.bin).astype(int)
         bins = np.unique(tb)
+        gap = 0 if self.gap is None else self.gap
         cap = np.inf if self.cap is None else self.cap
-        E = np.array([base & (member_age >= (b + 1) * self.bin + self.gap) & (member_age <= b * self.bin + cap) for b in bins])
+        E = np.array([base & (member_age >= (b + 1) * self.bin + gap) & (member_age <= b * self.bin + cap) for b in bins])
         pats, inv = np.unique(E, axis=0, return_inverse=True)
         return pats, inv.ravel()[np.searchsorted(bins, tb)]
 
@@ -66,8 +71,10 @@ class Problem:
         miss = sorted(set(T.sample_id[~T.sample_id.isin(pal.row)]) | set(sources.sample_id[~sources.sample_id.isin(pal.row)]))
         if miss:
             raise SystemExit(f"{len(miss)} individuals are not in the palettes, e.g. {miss[:5]}")
-        if rule.gap is not None and ("age" not in T or "age" not in sources):
-            raise SystemExit("the age rule needs an age column in targets and sources (or switch it off)")
+        if rule.on and ("age" not in T or "age" not in sources):
+            raise SystemExit("the age rule (--gap/--cap) needs an age column in targets and sources")
+        if rule.floor is not None and "age" not in sources:
+            raise SystemExit("source-age floors need an age column in sources")
         self.T, self.rule, self.n = T, rule, len(T)
         self.KEY = T.key.astype(str).values
         rows = [pal.row[s] for s in T.sample_id]
@@ -120,9 +127,9 @@ class Problem:
                 self.B[h, ii] = self.YN[h][ii] @ self.P[h, p].T
             self.BF[ii] = self.YFN[ii] @ PF[p].T
 
-        # screening: normalised full palettes (float32-rounded) and their products with the sources
+        # screening: unit-length full palettes and their products with the sources
         nr = np.linalg.norm(PF, axis=2, keepdims=True)
-        PN = np.where(nr > 0, PF / np.where(nr > 0, nr, 1), 0).astype(np.float32).astype(np.float64)
+        PN = np.where(nr > 0, PF / np.where(nr > 0, nr, 1), 0)
         self.CS = np.einsum("pkd,pld->pkl", PN, PF, optimize=True)
         self.PNY = np.zeros((self.n, self.NS))
         for p in range(NP):

@@ -124,11 +124,12 @@ def test_slices_floor_limits_members(data):
     assert model.Problem(pal, T, S, model.Rule(floor=2000)).CNT.max() == NMEM
 
 
-def test_slices_have_no_cap(data):
-    out = data / "run_slices_nocap"
-    _run(data, out, "--slices", "2050", "--kmax", "2")
-    import json
-    assert json.load(open(out / "floor_2050" / "run.json"))["cap_used"] is None
-    out = data / "run_cap"
-    _run(data, out, "--kmax", "2")
-    assert json.load(open(out / "run.json"))["cap_used"] == 3300
+def test_age_rule_is_opt_in(data):
+    pal = palettes.Palettes(str(data / "pal.npz"))
+    T = pd.read_csv(data / "targets.tsv", sep="\t")
+    S = pd.read_csv(data / "sources.tsv", sep="\t")
+    # targets are 1000 years old, members 2000-2070
+    assert model.Problem(pal, T, S, model.Rule()).CNT.min() == NMEM                  # no rule: all eligible
+    assert model.Problem(pal, T, S, model.Rule(gap=300, cap=3300)).CNT.min() == NMEM
+    assert model.Problem(pal, T, S, model.Rule(cap=500)).CNT.max() == 0               # all too old
+    assert model.Problem(pal, T, S, model.Rule(gap=1025)).CNT.max() == 3              # bin edge 1025 + gap: members >= 2050

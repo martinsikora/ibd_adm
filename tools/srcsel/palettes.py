@@ -19,16 +19,10 @@ import pandas as pd
 class Palettes:
     def __init__(self, path):
         z = np.load(path, allow_pickle=True)
-        if "X" in z.files:
-            X = z["X"]
-            pop = z["pop"]
-        else:  # earlier layout: X_odd, X_even, pop_id1
-            X = np.stack([z["X_odd"], z["X_even"]])
-            pop = z["pop_id1"]
         self.samples = z["samples"].astype(str)
-        self.pop = pop.astype(str)
+        self.pop = z["pop"].astype(str)
         self.donors = z["donors"].astype(str)
-        self.X = X.astype(np.float64)
+        self.X = z["X"].astype(np.float64)
         self.row = {s: i for i, s in enumerate(self.samples)}
         self.col = {d: j for j, d in enumerate(self.donors)}
 

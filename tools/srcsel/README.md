@@ -60,10 +60,12 @@ training palette of the targets at weight 1e-3. Both halves are averaged; the mo
 sum over keys of the mean over the key's targets. One deviation: `mixmodel_cv.R` fits
 column-normalised sources in its folds, `srcsel` the same raw-scale fit as the main model.
 
-**Time rule** (default on): a target may use members `--gap` (300) to `--cap` (3300) years older
-than itself. In slice mode there is no cap unless `--cap` is given: the floor sets how old the sources
-are, and every target is modelled at every floor. Targets are binned by age (`--bin`, 25 years) for speed, never loosening the rule.
-`--no-age-rule` makes every member eligible for every target.
+**Time rule** (off by default): with `--gap G` a target may use only members at least G years
+older than itself, with `--cap C` only members at most C years older; either can be given alone. For
+ancient targets, `--gap 300 --cap 3300` keeps sources older than the target but not too remote. In
+slice mode the floor already bounds how old the sources are, so a cap is usually left out there and
+every target is modelled at every floor. Targets are binned by age (`--bin`, 25 years) for speed,
+never loosening the rule. Without the rule every member is eligible for every target.
 
 ## Search
 
@@ -87,7 +89,7 @@ jackknife). `levels.tsv` lists best, 1- to 4-SE (`--levels`) and any sizes in `-
   same outputs, so a curated set can be compared to selected ones on the same score.
 - **Always included** (`--include A,B`): these sources are in every model and never swapped out.
 - **Source-age slices** (`--slices 5000,4500,4000,...`): one independent selection per floor, using
-  only source members at least that old (on top of the time rule). Run from old to young floors,
+  only source members at least that old (on top of the time rule, if one is given). Run from old to young floors,
   the chosen sources show how the targets' ancestry moves from distal to proximate sources as
   younger sources become available. Each floor goes to `<out>/floor_<age>/`; `slices_levels.tsv`
   and `slices_block_means.tsv` collect the chosen models. `srcsel.py progression --run <out> --by <targets column>`
@@ -129,5 +131,5 @@ the panel's `config/panels/<panel>/color_map.tsv`.
 ## Speed
 
 Each target's fit is solved through precomputed Gram matrices (the same least-squares problem,
-solved exactly), and only targets that can use a changed source are refitted. On 642 targets and
-328 candidate sources a path to K = 30 takes about 15 minutes on 10 cores.
+solved exactly), and only targets that can use a changed source are refitted. For example, a path to
+K = 30 for 642 targets and 328 candidate sources took about 15 minutes on 10 cores.
