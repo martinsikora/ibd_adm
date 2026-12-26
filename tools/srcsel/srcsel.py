@@ -157,17 +157,17 @@ def cmd_summarise(a):
 
 def cmd_plot(a):
     plot.barplot(a.run, a.out or os.path.join(a.run, "barplot.png"), a.blocks, _names(a.order), a.groups,
-                 tuple(_names(a.rules)), a.title, a.max_width, block_order=a.block_order)
+                 tuple(_names(a.rules)), a.title, a.max_width, block_order=a.block_order, color_map=a.colors)
 
 
 def cmd_progression(a):
     if a.per_target:
         for o in plot.slice_barplots(a.run, a.out or os.path.join(a.run, "slices_"), a.by, _names(a.order), a.rule,
-                                     a.groups, a.title):
+                                     a.groups, a.title, color_map=a.colors):
             print(o)
     else:
         plot.progression(a.run, a.out or os.path.join(a.run, "progression.png"), a.by, a.rule, a.groups, a.title,
-                         a.block_order, a.ncols)
+                         a.block_order, a.ncols, color_map=a.colors)
 
 
 def main():
@@ -237,6 +237,7 @@ def main():
     p.add_argument("--order", help="targets.tsv columns ordering targets in a block (comma list; 'col:desc' descending)")
     p.add_argument("--block-order", help="order blocks by their mean of this targets.tsv column ('col:desc' descending); default size")
     p.add_argument("--groups", help="table: source, group [, color]")
+    p.add_argument("--colors", help="fixed source colours, e.g. the panel's color_map.tsv (pop_id, fill or color)")
     p.add_argument("--rules", default="best,1-SE,2-SE,4-SE", help="levels to show (fixed sizes K=.. always)")
     p.add_argument("--title", default="")
     p.add_argument("--max-width", type=int, default=230)
@@ -248,6 +249,7 @@ def main():
     p.add_argument("--by", help="targets.tsv column grouping the targets into panels")
     p.add_argument("--rule", default="2-SE", help="model of each floor (a levels.tsv rule)")
     p.add_argument("--groups", help="table: source, group [, color]")
+    p.add_argument("--colors", help="fixed source colours, e.g. the panel's color_map.tsv (pop_id, fill or color)")
     p.add_argument("--block-order", help="order panels by their mean of this targets.tsv column ('col:desc' descending)")
     p.add_argument("--ncols", type=int, default=2)
     p.add_argument("--title", default="")

@@ -4,7 +4,8 @@ Rows: the chosen levels (levels.tsv; identical models shown once). Blocks: a tar
 each with a mean bar, in order of size or of their mean of a column (block_order, 'col[:desc]'); blocks wrap into bands of at most `max_width` bars. Order within a block: one
 or more targets.tsv columns ('col:desc' for descending). Colours: with a groups table (source,
 group[, color]) each group gets a sequential colour map and its sources shades of it, ordered by
-weight; without one, sources get a categorical palette in order of their largest mean weight.
+weight; with a colour map (e.g. the panel's color_map.tsv) sources get its colours and order; without
+either, a categorical palette in order of their largest mean weight.
 The same source has the same colour in every row.
 """
 import os
@@ -32,10 +33,20 @@ def _cmap(name):
     return plt.get_cmap(name)
 
 
-def colours(w_max, groups=None):
-    """source -> colour, sources in legend order, group legend handles. w_max: source -> largest mean weight"""
+def colours(w_max, groups=None, color_map=None):
+    """source -> colour, sources in legend order, group legend handles. w_max: source -> largest mean weight.
+    color_map: a table of fixed colours (pop_id or source; fill or color), e.g. the panel's color_map.tsv; sources
+    keep its order, sources missing from it are grey."""
     src = pd.DataFrame({"source": list(w_max)})
     src["w_max"] = src.source.map(w_max)
+    if color_map is not None:
+        C = pd.read_csv(color_map, sep="\t", comment=None)
+        C = C.rename(columns={"pop_id": "source"})
+        col = C.set_index("source")["fill" if "fill" in C else "color"].to_dict()
+        rank = {s: i for i, s in enumerate(C.source)}
+        src["r"] = src.source.map(rank).fillna(len(rank))
+        src = src.sort_values(["r", "w_max"], ascending=[True, False])
+        return {s: col.get(s, "#BBBBBB") for s in src.source}, list(src.source), []
     if groups is None:
         src = src.sort_values(["w_max", "source"], ascending=[False, True])
         cyc = list(plt.get_cmap("tab20").colors) + list(plt.get_cmap("tab20b").colors)
@@ -166,14 +177,14 @@ def _draw(T, ROWS, COL, order_src, fam, out, blocks=None, order=None, block_orde
 
 
 def barplot(run_dir, out, blocks=None, order=None, groups=None, rules=("best", "1-SE", "2-SE", "4-SE"),
-            title="", max_width=230, legend_min=0.005, block_order=None):
+            title="", max_width=230, legend_min=0.005, block_order=None, color_map=None):
     """the chosen models of one run, one row per level"""
     L = pd.read_csv(os.path.join(run_dir, "levels.tsv"), sep="\t")
     L = L[L.rule.isin(rules) | L.rule.str.startswith("K=")]
     L = L.assign(o=L.rule.map({r: i for i, r in enumerate(rules)}).fillna(len(rules))).sort_values(["o", "K"]).drop_duplicates("step")
     T = pd.read_csv(os.path.join(run_dir, "targets.tsv"), sep="\t", keep_default_na=False, na_values=[""])
     ROWS = [(f"{r.rule}\n{r.K} sources", _load(run_dir, int(r.step), T.sample_id)) for r in L.itertuples()]
-    COL, order_src, fam = colours(_w_max(ROWS), groups)
+    COL, order_src, fam = colours(_w_max(ROWS), groups, color_map)
     _draw(T, ROWS, COL, order_src, fam, out, blocks, order, block_order,
           (title + ". " if title else "") + "Selected models at decreasing size.", max_width, legend_min)
 
@@ -183,7 +194,8 @@ def _floors(run_dir):
                    if d.startswith("floor_") and os.path.exists(os.path.join(run_dir, d, "levels.tsv"))), reverse=True)
 
 
-def slice_barplots(run_dir, out_prefix, by=None, order=None, rule="2-SE", groups=None, title="", legend_min=0.01):
+def slice_barplots(run_dir, out_prefix, by=None, order=None, rule="2-SE", groups=None, title="", legend_min=0.01,
+                   color_map=None):
     """source-age slices: one figure per target group (`by`), one row per floor (old to young) with the floor's
     `rule` model; floors where none of the group's targets has a usable source are left out. Colours are the same
     in all figures. Writes <out_prefix><group>.png"""
@@ -194,7 +206,7 @@ def slice_barplots(run_dir, out_prefix, by=None, order=None, rule="2-SE", groups
         L = pd.read_csv(os.path.join(run_dir, f"floor_{f}", "levels.tsv"), sep="\t")
         r = L[L.rule == rule].iloc[0]
         ALL.append((f"{f} BP\n{int(r.K)} sources", _load(os.path.join(run_dir, f"floor_{f}"), int(r.step), T.sample_id)))
-    COL, order_src, fam = colours(_w_max(ALL), groups)
+    COL, order_src, fam = colours(_w_max(ALL), groups, color_map)
     blk = T[by].astype(str) if by else pd.Series("all targets", index=T.index)
     outs = []
     for g in blk.unique():
@@ -211,7 +223,8 @@ def slice_barplots(run_dir, out_prefix, by=None, order=None, rule="2-SE", groups
     return outs
 
 
-def progression(run_dir, out, by=None, rule="2-SE", groups=None, title="", block_order=None, ncols=2, legend_min=0.02):
+def progression(run_dir, out, by=None, rule="2-SE", groups=None, title="", block_order=None, ncols=2, legend_min=0.02,
+                color_map=None):
     """Source-age slices: one panel per target group (`by`, a targets.tsv column), one bar per floor from old to
     young: the group's mean weights in the floor's `rule` model, over its targets with a usable source at that floor.
     Writes the numbers next to the figure (<out stem>.tsv)."""
@@ -242,7 +255,7 @@ def progression(run_dir, out, by=None, rule="2-SE", groups=None, title="", block
     R = pd.DataFrame(rows)
     R.to_csv(os.path.splitext(out)[0] + ".tsv", sep="\t", index=False)
     wmax = R.groupby("source").weight.max().to_dict()
-    COL, order_src, fam = colours(wmax, groups)
+    COL, order_src, fam = colours(wmax, groups, color_map)
     nr = int(np.ceil(len(GRPS) / ncols))
     leg = [s for s in order_src if wmax[s] >= legend_min]
     PW, PH = max(4.5, 0.32 * len(floors) + 1), 2.4
