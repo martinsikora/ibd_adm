@@ -1,7 +1,7 @@
 """Per-target barplots of a selection run at its chosen model sizes.
 
 Rows: the chosen levels (levels.tsv; identical models shown once). Blocks: a targets.tsv column,
-each with a mean bar; blocks wrap into bands of at most `max_width` bars. Order within a block: one
+each with a mean bar, in order of size or of their mean of a column (block_order, 'col[:desc]'); blocks wrap into bands of at most `max_width` bars. Order within a block: one
 or more targets.tsv columns ('col:desc' for descending). Colours: with a groups table (source,
 group[, color]) each group gets a sequential colour map and its sources shades of it, ordered by
 weight; without one, sources get a categorical palette in order of their largest mean weight.
@@ -32,7 +32,7 @@ def _cmap(name):
 
 
 def barplot(run_dir, out, blocks=None, order=None, groups=None, rules=("best", "1-SE", "2-SE", "4-SE"),
-            title="", max_width=230, legend_min=0.005):
+            title="", max_width=230, legend_min=0.005, block_order=None):
     path = pd.read_csv(os.path.join(run_dir, "path.tsv"), sep="\t")
     L = pd.read_csv(os.path.join(run_dir, "levels.tsv"), sep="\t")
     L = L[L.rule.isin(rules) | L.rule.str.startswith("K=")]
@@ -73,7 +73,11 @@ def barplot(run_dir, out, blocks=None, order=None, groups=None, rules=("best", "
     T = T.assign(_blk=blk.values)
     keys = [c.split(":")[0] for c in (order or [])] or ["sample_id"]
     asc = [not c.endswith(":desc") for c in (order or [])] or [True]
-    GRPS = list(T._blk.value_counts().index)
+    if block_order:                                   # blocks by their mean of a column, else by size
+        c = block_order.split(":")[0]
+        GRPS = list(T.groupby("_blk")[c].mean().sort_values(ascending=not block_order.endswith(":desc")).index)
+    else:
+        GRPS = list(T._blk.value_counts().index)
     GAP = 6
     wid = {g: max(int((T._blk == g).sum()) + 5, int(len(f"{g}  (n {(T._blk == g).sum()})") * 0.95)) + GAP for g in GRPS}
     bands, cur = [], []

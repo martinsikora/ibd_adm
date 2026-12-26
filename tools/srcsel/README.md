@@ -117,7 +117,8 @@ It writes the curated sources table and a report with every member's status.
 | `targets.tsv`, `sources_used.tsv`, `sources_input.tsv`, `run.json`, `log.txt` | inputs and settings as used |
 
 `srcsel.py plot --run DIR --blocks COL --order COL --groups groups.tsv` draws the chosen models as
-per-target barplots, one row per model, in blocks of targets with a mean bar each. `groups.tsv`
+per-target barplots, one row per model, in blocks of targets with a mean bar each (`--block-order age:desc`
+orders the blocks by their mean age, oldest first). `groups.tsv`
 (`source`, `group`, optional `color`) colours sources by group.
 
 ## Speed
