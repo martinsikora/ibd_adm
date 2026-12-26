@@ -54,7 +54,8 @@ def weights(run_dir, step, path):
 
 
 def summarise(run_dir, levels=(1, 2, 3, 4), fixed=()):
-    """writes path_se.tsv, levels.tsv, weights_<rule>.tsv and block_means.tsv; returns the levels"""
+    """writes path_se.tsv, weights_step<k>.tsv, block_means.tsv and, last, levels.tsv (so a levels.tsv marks a
+    finished run); returns the levels"""
     path = pd.read_csv(os.path.join(run_dir, "path.tsv"), sep="\t")
     LL = np.load(os.path.join(run_dir, "ll.npy"))
     T = pd.read_csv(os.path.join(run_dir, "targets.tsv"), sep="\t", keep_default_na=False, na_values=[""])
@@ -62,7 +63,6 @@ def summarise(run_dir, levels=(1, 2, 3, 4), fixed=()):
     R, kb = se_path(path, LL, T, scored, levels)
     R.to_csv(os.path.join(run_dir, "path_se.tsv"), sep="\t", index=False)
     L = choose(R, kb, levels, fixed)
-    L.to_csv(os.path.join(run_dir, "levels.tsv"), sep="\t", index=False)
     means = []
     for r in L.drop_duplicates("step").itertuples():
         W = weights(run_dir, r.step, path)
@@ -75,4 +75,30 @@ def summarise(run_dir, levels=(1, 2, 3, 4), fixed=()):
         m.insert(0, "step", r.step)
         means.append(m[m.w > 0])
     pd.concat(means).to_csv(os.path.join(run_dir, "block_means.tsv"), sep="\t", index=False)
+    L.to_csv(os.path.join(run_dir, "levels.tsv"), sep="\t", index=False)
+    return L
+
+
+# ---------------------------------------------------------------------------- source-age slices
+def floors(run_dir):
+    """finished floors of a slice run (folders floor_<age> with a levels.tsv), old to young"""
+    return sorted((int(d.split("_", 1)[1]) for d in os.listdir(run_dir)
+                   if d.startswith("floor_") and d.split("_", 1)[1].isdigit()
+                   and os.path.exists(os.path.join(run_dir, d, "levels.tsv"))), reverse=True)
+
+
+def collect(run_dir):
+    """writes slices_levels.tsv and slices_block_means.tsv of a slice run from all its finished floors;
+    returns the levels"""
+    F = floors(run_dir)
+    if not F:
+        raise SystemExit(f"{run_dir}: no finished floor_<age> folders")
+    L, M = [], []
+    for c in F:
+        d = os.path.join(run_dir, f"floor_{c}")
+        L.append(pd.read_csv(os.path.join(d, "levels.tsv"), sep="\t").assign(floor=c))
+        M.append(pd.read_csv(os.path.join(d, "block_means.tsv"), sep="\t").assign(floor=c))
+    L = pd.concat(L)
+    L.to_csv(os.path.join(run_dir, "slices_levels.tsv"), sep="\t", index=False)
+    pd.concat(M).to_csv(os.path.join(run_dir, "slices_block_means.tsv"), sep="\t", index=False)
     return L

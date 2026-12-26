@@ -5,12 +5,14 @@ targets are known mixtures of three sources. The selection must recover the thre
 fixed-set fit must equal a direct NNLS.
 """
 import os
+import shutil
 import subprocess
 import sys
 
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 from scipy.optimize import nnls
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -122,6 +124,38 @@ def test_slices_floor_limits_members(data):
     S = pd.read_csv(data / "sources.tsv", sep="\t")
     assert model.Problem(pal, T, S, model.Rule(floor=2050)).CNT.max() == 3
     assert model.Problem(pal, T, S, model.Rule(floor=2000)).CNT.max() == NMEM
+
+
+def test_floor_runs_collect_like_slices(data):
+    # the same floors as test_slices_floor_limits_members, run one by one into the slice layout, then collected
+    out = data / "run_floors"
+    for c in ("2050", "2000"):
+        _run(data, out / f"floor_{c}", "--floor", c)
+    subprocess.run([sys.executable, TOOL, "collect", "--run", str(out)], check=True, capture_output=True)
+    if not (data / "run_slices" / "slices_levels.tsv").exists():
+        _run(data, data / "run_slices", "--slices", "2050,2000")
+    for f in ("slices_levels.tsv", "slices_block_means.tsv"):
+        a = pd.read_csv(out / f, sep="\t")
+        b = pd.read_csv(data / "run_slices" / f, sep="\t")
+        pd.testing.assert_frame_equal(a, b)
+
+
+@pytest.mark.skipif(shutil.which("snakemake") is None, reason="snakemake not on PATH")
+def test_snakefile_runs_floors(data):
+    out = data / "run_smk"
+    cfg = data / "slices.yaml"
+    cfg.write_text(yaml.safe_dump(dict(
+        python=sys.executable, out=str(out), palettes=str(data / "pal.npz"), targets=str(data / "targets.tsv"),
+        sources=str(data / "sources.tsv"), floors=[2050, 2000], threads=2,
+        run=dict(kmin=1, kmax=5), plots=dict(by="block", rule="2-SE"))))
+    subprocess.run(["snakemake", "-s", os.path.join(HERE, "..", "Snakefile"), "--configfile", str(cfg), "--cores", "2",
+                    "--directory", str(data), "--quiet"], check=True, capture_output=True)
+    L = pd.read_csv(out / "slices_levels.tsv", sep="\t")
+    assert set(L.floor) == {2050, 2000}
+    assert (out / "figures" / "progression.png").exists()
+    ref = pd.read_csv(data / "run_floors" / "slices_levels.tsv", sep="\t") if (data / "run_floors").exists() else None
+    if ref is not None:
+        pd.testing.assert_frame_equal(L, ref)
 
 
 def test_age_rule_is_opt_in(data):

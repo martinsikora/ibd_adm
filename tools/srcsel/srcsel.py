@@ -6,6 +6,7 @@ Subcommands
   members    curate source members (time, space, palette outliers)
   run        select sources (or fit a fixed set) and summarise the path
   summarise  redo the model choice of a run with other levels
+  collect    tables of a slice run from its finished floors
   plot       barplots of a run's chosen models
   progression  source-age slices: mean weights per floor and target group
 
@@ -17,8 +18,11 @@ import os
 import sys
 import time
 
-import numpy as np
-import pandas as pd
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")  # --threads worker processes; one BLAS thread each unless set otherwise
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import members as M  # noqa: E402
@@ -120,18 +124,15 @@ def cmd_run(a):
     pal = P.Palettes(a.palettes)
     T, S = _read(a.targets), _read(a.sources)
     rule = dict(gap=a.gap, cap=a.cap, bin=a.bin, min_n=a.min_n)
+    if a.slices and a.floor is not None:
+        raise SystemExit("give --slices or --floor, not both")
     if not a.slices:
-        run_one(pal, T, S, model.Rule(**rule), a, a.out)
+        run_one(pal, T, S, model.Rule(floor=a.floor, **rule), a, a.out)
         return
-    allL, allM = [], []
     for c in _ints(a.slices):
-        sub = os.path.join(a.out, f"floor_{c}")
         print(f"== source-age floor {c}", flush=True)
-        L = run_one(pal, T, S, model.Rule(floor=c, **rule), a, sub)
-        allL.append(L.assign(floor=c))
-        allM.append(_read(os.path.join(sub, "block_means.tsv")).assign(floor=c))
-    pd.concat(allL).to_csv(os.path.join(a.out, "slices_levels.tsv"), sep="\t", index=False)
-    pd.concat(allM).to_csv(os.path.join(a.out, "slices_block_means.tsv"), sep="\t", index=False)
+        run_one(pal, T, S, model.Rule(floor=c, **rule), a, os.path.join(a.out, f"floor_{c}"))
+    SU.collect(a.out)
 
 
 # ---------------------------------------------------------------------------- other commands
@@ -152,6 +153,11 @@ def cmd_members(a):
 
 def cmd_summarise(a):
     print(SU.summarise(a.run, _ints(a.levels), _ints(a.fixed_k)).to_string(index=False))
+
+
+def cmd_collect(a):
+    L = SU.collect(a.run)
+    print(f"{L.floor.nunique()} floors: {', '.join(map(str, L.floor.unique()))}")
 
 
 def cmd_plot(a):
@@ -208,7 +214,10 @@ def main():
     g = p.add_argument_group("models")
     g.add_argument("--fixed", help="fit this source set only (comma list or @file), no search")
     g.add_argument("--include", help="sources in every model (comma list or @file)")
-    g.add_argument("--slices", help="source-age floors, e.g. 5000,4500,4000: one independent run per floor")
+    g.add_argument("--slices", help="source-age floors, e.g. 5000,4500,4000: one independent run per floor, "
+                   "into <out>/floor_<age>/, then collect")
+    g.add_argument("--floor", type=int, help="one source-age floor: only members at least this old (as one floor "
+                   "of --slices; the Snakefile runs each floor this way)")
     g = p.add_argument_group("search")
     g.add_argument("--kmin", type=int, default=5)
     g.add_argument("--kmax", type=int, default=30)
@@ -226,6 +235,10 @@ def main():
     p.add_argument("--levels", default="1,2,3,4")
     p.add_argument("--fixed-k", default="")
     p.set_defaults(func=cmd_summarise)
+
+    p = sub.add_parser("collect", help="tables of a slice run from its finished floors")
+    p.add_argument("--run", required=True, help="output folder of a slice run (floor_<age>/ folders)")
+    p.set_defaults(func=cmd_collect)
 
     p = sub.add_parser("plot", help="barplots of a run")
     p.add_argument("--run", required=True)

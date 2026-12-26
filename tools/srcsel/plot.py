@@ -20,6 +20,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap, to_rgb  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 
+from summarise import floors as _floors  # noqa: E402
+
 GROUP_MAPS = ["Greens", "Oranges", "Purples", "Blues", "brown", "Reds", "Greys", "YlOrBr"]
 INK, INK2 = "#191919", "#666666"
 
@@ -187,11 +189,6 @@ def barplot(run_dir, out, blocks=None, order=None, groups=None, rules=("best", "
     COL, order_src, fam = colours(_w_max(ROWS), groups, color_map)
     _draw(T, ROWS, COL, order_src, fam, out, blocks, order, block_order,
           (title + ". " if title else "") + "Selected models at decreasing size.", max_width, legend_min)
-
-
-def _floors(run_dir):
-    return sorted((int(d.split("_")[1]) for d in os.listdir(run_dir)          # finished floors
-                   if d.startswith("floor_") and os.path.exists(os.path.join(run_dir, d, "levels.tsv"))), reverse=True)
 
 
 def slice_barplots(run_dir, out_prefix, by=None, order=None, rule="2-SE", groups=None, title="", legend_min=0.01,

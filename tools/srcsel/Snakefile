@@ -1,0 +1,95 @@
+"""srcsel source-age slices, one job per floor.
+
+  snakemake -s tools/srcsel/Snakefile --configfile slices.yaml --cores 16              # on one machine
+  snakemake -s tools/srcsel/Snakefile --configfile slices.yaml --profile <profile>     # e.g. one SLURM job per floor
+
+Each floor runs `srcsel.py run --floor <age>` into <out>/floor_<age>/ (the layout of `run --slices`); finished
+floors are kept on a rerun. Then `collect` writes <out>/slices_levels.tsv and slices_block_means.tsv, and, with a
+`plots` section, `progression` draws <out>/figures/. Config keys: tools/srcsel/README.md, "Slices with Snakemake".
+"""
+import os
+import shlex
+
+TOOL = os.path.join(workflow.basedir, "srcsel.py")
+PY = config.get("python", "python")
+OUT = config["out"]
+FLOORS = [int(c) for c in config["floors"]]
+PLOTS = dict(config.get("plots") or {})
+
+
+def _opts(d, skip=()):
+    """a mapping of srcsel.py options as command-line flags: {kmax: 30, fixed_k: 12} -> --kmax 30 --fixed-k 12"""
+    out = []
+    for k, v in (d or {}).items():
+        if k in skip or v is None or v is False:
+            continue
+        out.append("--" + k.replace("_", "-"))
+        if v is not True:
+            out.append(",".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v))
+    return " ".join(shlex.quote(x) for x in out)
+
+
+SET_HERE = {"palettes", "targets", "sources", "out", "threads", "slices", "floor"}
+if SET_HERE & set(config.get("run") or {}):
+    raise ValueError(f"config 'run' must not set {sorted(SET_HERE & set(config['run']))}: the Snakefile sets them")
+
+
+wildcard_constraints:
+    floor=r"\d+",
+
+
+localrules:
+    all,
+    collect,
+    plots,
+
+
+rule all:
+    input:
+        os.path.join(OUT, "slices_levels.tsv"),
+        [os.path.join(OUT, "figures", "progression.png")] if PLOTS else [],
+
+
+rule floor:
+    input:
+        palettes=config["palettes"],
+        targets=config["targets"],
+        sources=config["sources"],
+    output:
+        os.path.join(OUT, "floor_{floor}", "levels.tsv"),
+    log:
+        os.path.join(OUT, "logs", "floor_{floor}.log"),
+    params:
+        out=lambda w: os.path.join(OUT, f"floor_{w.floor}"),
+        opts=_opts(config.get("run")),
+    threads: config.get("threads", 8)
+    resources:
+        mem_mb=lambda w, attempt: config.get("mem_mb", 8000) * attempt,      # retries (--retries) ask for more
+        runtime=lambda w, attempt: config.get("runtime", 240) * attempt,
+    shell:
+        "{PY} {TOOL} run --palettes {input.palettes} --targets {input.targets} --sources {input.sources} "
+        "--out {params.out} --floor {wildcards.floor} --threads {threads} {params.opts} > {log} 2>&1"
+
+
+rule collect:
+    input:
+        expand(os.path.join(OUT, "floor_{floor}", "levels.tsv"), floor=FLOORS),
+    output:
+        os.path.join(OUT, "slices_levels.tsv"),
+        os.path.join(OUT, "slices_block_means.tsv"),
+    shell:
+        "{PY} {TOOL} collect --run {OUT}"
+
+
+rule plots:
+    input:
+        rules.collect.output,
+    output:
+        os.path.join(OUT, "figures", "progression.png"),
+    params:
+        summary=_opts(PLOTS, skip={"order"}),
+        per_target=_opts(PLOTS, skip={"block_order", "ncols"}),
+        prefix=os.path.join(OUT, "figures", "slices_"),
+    shell:
+        "{PY} {TOOL} progression --run {OUT} --out {output} {params.summary} && "
+        "{PY} {TOOL} progression --run {OUT} --per-target --out {params.prefix} {params.per_target}"

@@ -13,7 +13,7 @@ python tools/srcsel/srcsel.py run       ...   # select sources, summarise the pa
 python tools/srcsel/srcsel.py plot      ...   # barplots of the chosen models
 ```
 
-Needs numpy, scipy, pandas and matplotlib. Tests: `python -m pytest tools/srcsel/tests`.
+Needs numpy, scipy, pandas and matplotlib (and Snakemake for the slice [Snakefile](#slices-with-snakemake)). Tests: `python -m pytest tools/srcsel/tests`.
 
 ## Inputs
 
@@ -96,6 +96,38 @@ jackknife). `levels.tsv` lists best, 1- to 4-SE (`--levels`) and any sizes in `-
   draws them: one panel per target group, one bar per floor (old to young) with the group's mean weights in the
   floor's 2-SE model (`--rule`), over the targets that have a usable source at that floor. With `--per-target` it draws instead one figure per
   target group with the per-target barplots and mean bar of every floor (one row per floor, old to young).
+  `--floor <age>` runs a single floor; `srcsel.py collect --run <out>` rebuilds the two tables from all finished
+  `floor_<age>/` folders in `<out>`, so floors can also run as separate jobs (next section).
+
+## Slices with Snakemake
+
+The floors are independent, so [`Snakefile`](Snakefile) runs each as its own job (on a cluster through a
+Snakemake profile), keeps finished floors on a rerun, then collects them and optionally draws the figures:
+
+```
+snakemake -s tools/srcsel/Snakefile --configfile slices.yaml --profile <profile>   # or --cores N
+```
+
+```yaml
+out: runs/slices_a                 # floors go to <out>/floor_<age>/, job logs to <out>/logs/
+palettes: palettes.npz
+targets: targets.tsv
+sources: sources.tsv
+floors: [5000, 4750, 4500]
+run: {gap: 300, kmax: 30, fixed_k: 12}   # other `srcsel.py run` options (no --out/--slices/--floor/--threads)
+threads: 8                         # per floor job
+mem_mb: 8000                       # per floor job; memory and time scale with the attempt on retries
+runtime: 240                       # minutes per floor job
+python: python                     # optional, the interpreter for srcsel.py
+plots:                             # optional: `srcsel.py progression` options, both figure kinds
+  by: group                        #   (order: per-target only; block_order, ncols: summary only)
+  order: age:desc
+  colors: color_map.tsv
+```
+
+Partition, account and other cluster settings come from the profile (or `--default-resources`). `collect`
+reads every finished floor in `<out>`, also any not in `floors`. The figures go to `<out>/figures/`:
+`progression.png`/`.tsv` and `slices_<group>.png`.
 
 ## Member curation
 
