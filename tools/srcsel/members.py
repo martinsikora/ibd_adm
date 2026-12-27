@@ -9,7 +9,9 @@ Per source, in order (each step optional):
               normalised full palette (all donor columns, the own population's included) and the
               mean normalised palette of the other members, minus half the TVD between the member's
               own odd- and even-chromosome palettes (its sampling noise); dropped when this excess
-              exceeds the source's median + mad_k * MAD (MAD scaled to a normal SD).
+              exceeds the source's median + mad_k * MAD (MAD scaled to a normal SD). Applied only to
+              sources with at least mad_min_n members left after steps 1-2 (default 5): with fewer, the
+              MAD rests on one or two gaps and flags small, ordinary differences.
 Sources left with fewer than min_n members are dropped. Returns the curated sources table and a
 per-member report (kept or the reason for dropping).
 """
@@ -38,7 +40,7 @@ def palette_excess(pal, ids):
     return tvd - 0.5 * noise
 
 
-def curate(sources, pal=None, max_age_dev=None, max_km=None, mad_k=None, mode="trim", min_n=3):
+def curate(sources, pal=None, max_age_dev=None, max_km=None, mad_k=None, mode="trim", min_n=3, mad_min_n=5):
     need = {"age": max_age_dev, "latitude": max_km, "longitude": max_km}
     miss = [c for c, v in need.items() if v is not None and c not in sources]
     if miss:
@@ -71,7 +73,7 @@ def curate(sources, pal=None, max_age_dev=None, max_km=None, mad_k=None, mode="t
                 far = ~(d <= max_km)  # missing coordinates count as far
                 drop(u[far], f"> {max_km} km from median location")
                 u = u[~far]
-            if mad_k is not None and len(u) >= max(min_n, 3):
+            if mad_k is not None and len(u) >= max(min_n, 3, mad_min_n):
                 ex = palette_excess(pal, u.sample_id.values)
                 mad = 1.4826 * np.median(np.abs(ex - np.median(ex)))
                 out = ex > np.median(ex) + mad_k * mad if mad > 0 else np.zeros(len(u), bool)

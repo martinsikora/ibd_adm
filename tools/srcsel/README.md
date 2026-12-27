@@ -138,7 +138,9 @@ reads every finished floor in `<out>`, also any not in `floors`. The figures go 
 3. **palette** (`--mad-k`): members whose palette is far from the rest of the source. The distance is
    the total variation distance between the member's normalised palette (all donor columns) and the
    mean of the other members, minus half the distance between its own odd and even palettes
-   (sampling noise). Members above the source's median + k MAD are dropped.
+   (sampling noise). Members above the source's median + k MAD are dropped. The check is applied only
+   to sources with at least `--mad-min-n` (5) members left after steps 1-2: with three or four members
+   the MAD rests on one or two gaps and drops members for small, ordinary differences.
 
 It writes the curated sources table and a report with every member's status.
 

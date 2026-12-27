@@ -144,7 +144,7 @@ def cmd_palettes(a):
 def cmd_members(a):
     S = _read(a.sources)
     pal = P.Palettes(a.palettes) if a.mad_k is not None else None
-    cur, rep = M.curate(S, pal, a.max_age_dev, a.max_km, a.mad_k, a.mode, a.min_n)
+    cur, rep = M.curate(S, pal, a.max_age_dev, a.max_km, a.mad_k, a.mode, a.min_n, a.mad_min_n)
     cur.to_csv(a.out, sep="\t", index=False)
     rep.to_csv(a.report, sep="\t", index=False)
     print(rep.status.value_counts().to_string())
@@ -195,6 +195,8 @@ def main():
     p.add_argument("--max-age-dev", type=float, help="years from the source's median age")
     p.add_argument("--max-km", type=float, help="km from the source's median location")
     p.add_argument("--mad-k", type=float, help="palette outlier threshold in MADs")
+    p.add_argument("--mad-min-n", type=int, default=5,
+                   help="apply the palette check only to sources with at least this many members left (default 5)")
     p.add_argument("--mode", choices=["trim", "split"], default="trim")
     p.add_argument("--min-n", type=int, default=3)
     p.set_defaults(func=cmd_members)

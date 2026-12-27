@@ -167,3 +167,16 @@ def test_age_rule_is_opt_in(data):
     assert model.Problem(pal, T, S, model.Rule(gap=300, cap=3300)).CNT.min() == NMEM
     assert model.Problem(pal, T, S, model.Rule(cap=500)).CNT.max() == 0               # all too old
     assert model.Problem(pal, T, S, model.Rule(gap=1025)).CNT.max() == 3              # bin edge 1025 + gap: members >= 2050
+
+
+def test_members_palette_check_skips_small_sources(data):
+    pal = palettes.Palettes(str(data / "pal.npz"))
+    S = pd.read_csv(data / "sources.tsv", sep="\t")
+    S.loc[S.sample_id == "s0_0", "sample_id"] = "s5_0"     # planted outlier, as in test_members_drops_outlier
+    S = S.drop_duplicates("sample_id", keep="first")
+    keep = ["s5_0"] + list(S.sample_id[(S.source == S.source[S.sample_id == "s5_0"].iloc[0]) & (S.sample_id != "s5_0")][:3])
+    small = S[S.sample_id.isin(keep)]                          # a 4-member source holding the outlier
+    cur, rep = members.curate(small, pal, mad_k=3)              # default mad_min_n=5: no palette check
+    assert (rep.status == "kept").all() and len(cur) == 4
+    cur, rep = members.curate(small, pal, mad_k=3, mad_min_n=3)
+    assert not (rep.status == "kept").all()
