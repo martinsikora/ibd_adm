@@ -66,6 +66,10 @@ ancient targets, `--gap 300 --cap 3300` keeps sources older than the target but 
 slice mode the floor already bounds how old the sources are, so a cap is usually left out there and
 every target is modelled at every floor. Targets are binned by age (`--bin`, 25 years) for speed,
 never loosening the rule. Without the rule every member is eligible for every target.
+By default a target uses the eligible subset of a source's members (with at least `--min-n`), so an older
+target can see a source as only its oldest members. With `--whole-sources` a target may use a source only if all
+of its members (all those at least the floor old, in slice mode) are eligible; otherwise the source is unavailable
+to that target. Each source is then the same individuals for every target that uses it.
 
 ## Search
 
@@ -100,6 +104,17 @@ jackknife). `levels.tsv` lists best, 1- to 4-SE (`--levels`) and any sizes in `-
   `floor_<age>/` folders in `<out>`, so floors can also run as separate jobs (next section).
 
 ## Slices with Snakemake
+
+- **Sequential chain** (`srcsel.py chain --floors ... --membership fixed|grow`): floors run old to young and
+  share one growing pool of sources. At each floor the pool so far is in every model and never dropped. Candidates
+  are the clusters not yet in the pool with at least `--min-n` members at least the floor old. The search adds up
+  to `--add-max` of them (swaps only among those added at this floor), and `--rule` (2-SE) picks how many. Only
+  targets at least `--gap` years younger than the floor (binned by `--bin`) score these choices. Every target, of
+  any age, is then fitted with the whole pool and no age rule, so each source is the same individuals for every
+  target; a target is left out of its own cluster's mean. With `--membership fixed` a cluster keeps the members it
+  had when it entered (those at least its entry floor old); with `grow` it is, at every floor, all its members at
+  least that floor old. Each `floor_<age>/` also holds `pool.tsv` (source, entry floor, members, ages); a rerun
+  continues after the last finished floor. The floors depend on each other, so a chain is one job.
 
 The floors are independent, so [`Snakefile`](Snakefile) runs each as its own job (on a cluster through a
 Snakemake profile), keeps finished floors on a rerun, then collects them and optionally draws the figures:
@@ -167,3 +182,32 @@ the panel's `config/panels/<panel>/color_map.tsv`.
 Each target's fit is solved through precomputed Gram matrices (the same least-squares problem,
 solved exactly), and only targets that can use a changed source are refitted. For example, a path to
 K = 30 for 642 targets and 328 candidate sources took about 15 minutes on 10 cores.
+
+## Age subgroups (`sub` column)
+
+A sources table may carry a `sub` column: integer age subgroups within a panel cluster, 0 = oldest (e.g. members split
+where consecutive ages are more than 300 years apart, each subgroup curated on its own). A cluster is still one source
+in any model, so palettes stay as painted.
+
+- `run`: clusters with 2+ subgroups become sources `<cluster>@sub<N>`; they are alternatives, at most one per model,
+  and a swap may replace one with another. `--merge-subgroups` ignores the column. `--include`/`--fixed` refuse two
+  subgroups of one cluster.
+- `chain`: a cluster enters with its oldest subgroup that has `--min-n` members at least the floor old. `fixed` keeps
+  it; `grow` offers, before each floor's additions, the youngest qualifying younger subgroup and switches only if the
+  selecting targets' score rises (greedy, best gain first; `floor_<F>/switches.tsv`). `pool.tsv` has `sub`, `n_subs`.
+
+## Mixmodel-format tables (chains)
+
+Every chain floor writes `mixmodel_<rule>.tsv.gz` (default rule 2-SE) in mixmodel_ibd.R's long format: `sample_id,
+label, pop_id, group, source_pop, p`. Fitted targets have one row per source with p > 0 (group `target`). Every member
+of every pool source at that floor is one row of p = 1 for its source (group `source`). A target that is a source
+member and was not fitted (`--source-members skip`) is shown as a source; a fitted one keeps its fit. `pop_id` is the
+individual's palette population. At the chain root, `runs.tsv` (label, table; one per floor, old to young) and
+`sample_map.tsv` (all individuals, oldest first) complete the inputs of ibd_adm's
+`workflow/scripts/mixmodel_browser/make_mixmodel_browser.py`:
+
+    args=(); while IFS=$'\t' read -r l t; do args+=(--run "$l" "$t"); done < <(tail -n +2 CHAIN/runs.tsv)
+    make_mixmodel_browser.py "${args[@]}" --color-file config/panels/PANEL/color_map.tsv \
+        --sample-map CHAIN/sample_map.tsv --meta SAMPLE_INFO.tsv --out-dir CHAIN/browser
+
+`srcsel.py tables --chain CHAIN --palettes P.npz` writes them for a chain that finished before this existed.

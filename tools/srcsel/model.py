@@ -34,10 +34,16 @@ class Rule:
     are None, a missing gap is 0 and a missing cap no limit. Targets are binned by age (bin years;
     the bin's upper edge sets the lower bound, its lower edge the cap, so the rule is never looser
     than per target). floor: only members at least this old (source-age slices). min_n: a source
-    needs at least min_n eligible members to be usable by a target."""
+    needs at least min_n eligible members to be usable by a target. whole: a source is usable by a target only if
+    all its members (all at least floor old, with a floor) are eligible, so a source is the same individuals for
+    every target that uses it; otherwise a target uses the eligible subset."""
 
-    def __init__(self, gap=None, cap=None, bin=25, floor=None, min_n=3):
-        self.gap, self.cap, self.bin, self.floor, self.min_n = gap, cap, bin, floor, min_n
+    def __init__(self, gap=None, cap=None, bin=25, floor=None, min_n=3, whole=False):
+        self.gap, self.cap, self.bin, self.floor, self.min_n, self.whole = gap, cap, bin, floor, min_n, whole
+
+    def base(self, member_age):
+        """members a source has at all (those at least floor old)"""
+        return np.ones(len(member_age), bool) if self.floor is None else member_age >= self.floor
 
     @property
     def on(self):
@@ -46,7 +52,7 @@ class Rule:
     def patterns(self, target_age, member_age):
         """eligibility patterns (patterns x members) and each target's pattern index"""
         n, m = len(target_age), len(member_age)
-        base = np.ones(m, bool) if self.floor is None else member_age >= self.floor
+        base = self.base(member_age)
         if not self.on:
             return base[None, :], np.zeros(n, int)
         tb = np.floor(target_age / self.bin).astype(int)
@@ -83,6 +89,7 @@ class Problem:
         self.scored = np.array([o is not None for o in self.OWN])
         ksize = pd.Series(self.KEY[self.scored]).value_counts()
         self.wkey = np.where(self.scored, 1.0 / ksize.reindex(self.KEY).fillna(1).values, 0.0)
+        self.selects = self.scored.copy()
         self.Q = [np.mean(self.Y[h] / self.Y[h].sum(1, keepdims=True), axis=0) for h in (0, 1)]
 
         # sources: groups with >= min_n members, largest first
@@ -101,15 +108,20 @@ class Problem:
         NP, ND = len(pats), pal.X.shape[2]
 
         # per pattern: eligible member count and mean palette per half
+        # with rule.whole a source counts as usable only when every member it has (at the floor) is eligible
+        base = rule.base(mage)
+        self.NBASE = np.array([base[mm].sum() for mm in self.SMEM], int)
         self.CNT = np.zeros((NP, self.NS), int)
         self.P = np.zeros((2, NP, self.NS, ND))
         for p in range(NP):
             for k, mm in enumerate(self.SMEM):
                 e = mm[pats[p, mm]]
                 self.CNT[p, k] = len(e)
-                if len(e) >= min_n:
+                if len(e) >= min_n and (not rule.whole or len(e) == self.NBASE[k]):
                     self.P[:, p, k] = pal.X[:, mrow[e]].mean(1)
         self.AV = self.CNT >= min_n
+        if rule.whole:
+            self.AV &= self.CNT == self.NBASE[None, :]
         PF = self.P[0] + self.P[1]
         self.G = np.einsum("hpkd,hpld->hpkl", self.P, self.P, optimize=True)
         self.GF = np.einsum("pkd,pld->pkl", PF, PF, optimize=True)
@@ -160,6 +172,12 @@ class Problem:
             e = e[e != r]
             self.CORR.setdefault(i, {})[k] = pal.X[:, mrow[e]].mean(1) if len(e) >= min_n else None
         self.USERS = [np.nonzero(self.AV[self.PAT, k])[0] for k in range(self.NS)]
+
+    def set_selecting(self, mask):
+        """only these targets score models (weights for the search, score and model choice); all are still fitted"""
+        self.selects = self.scored & np.asarray(mask, bool)
+        ksize = pd.Series(self.KEY[self.selects]).value_counts()
+        self.wkey = np.where(self.selects, 1.0 / ksize.reindex(self.KEY).fillna(1).values, 0.0)
 
     # ------------------------------------------------------------------ fits
     def usable(self, i, S):
@@ -226,5 +244,5 @@ class Problem:
         return ll, coef
 
     def score(self, LL):
-        s = self.scored
+        s = self.scored & (self.wkey > 0)
         return float(pd.Series(LL.mean(1)[s], index=self.KEY[s]).groupby(level=0).mean().sum())

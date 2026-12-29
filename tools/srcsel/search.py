@@ -8,6 +8,8 @@ evaluated exactly (refitting the targets that can use s or the candidate) and th
 swap is taken, until none improves. A wider pass (`screen_confirm` candidates) runs at the final K
 and, optionally, every `confirm_every` K. Sources in `include` are part of every model and never
 swapped out. The path stops at kmax or when no addition improves the score.
+Alternatives (`group`, one id per source): sources sharing a group id (age subgroups of one panel cluster) are
+alternatives; a model holds at most one of them, and a swap may replace one with another.
 """
 import multiprocessing as mp
 import time
@@ -32,7 +34,7 @@ def _w_eval(args):
     for tag, S, tt in jobs:
         g = 0.0
         for i in tt:
-            if not PB.scored[i]:
+            if not PB.scored[i] or PB.wkey[i] == 0:
                 continue
             v = PB.fit_ll(i, S)
             if np.isnan(v):
@@ -45,13 +47,14 @@ def _w_eval(args):
 
 class Search:
     def __init__(self, pb, threads=4, kmin=5, kmax=30, screen=25, screen_confirm=100, confirm_every=0,
-                 max_swaps=50, include=(), say=print):
+                 max_swaps=50, include=(), say=print, group=None):
         global PB
         PB = pb
         self.pb, self.threads, self.say = pb, threads, say
         self.kmin, self.kmax = max(kmin, len(include)), kmax
         self.screen, self.screen_confirm, self.confirm_every, self.max_swaps = screen, screen_confirm, confirm_every, max_swaps
         self.include = list(include)
+        self.group = np.arange(pb.NS) if group is None else np.asarray(group)
         self.pool = mp.get_context("fork").Pool(threads)
         self.t0 = time.time()
 
@@ -85,8 +88,13 @@ class Search:
         return R
 
     # ------------------------------------------------------------------ moves
+    def taken(self, S, skip=None):
+        """group ids held by the sources of S (but position skip)"""
+        return {self.group[s] for sp, s in enumerate(S) if sp != skip}
+
     def add_best(self, S, LL):
-        jobs = [(c, S + [c], self.pb.USERS[c]) for c in range(self.pb.NS) if c not in S]
+        tk = self.taken(S)
+        jobs = [(c, S + [c], self.pb.USERS[c]) for c in range(self.pb.NS) if self.group[c] not in tk]
         R = self.run_jobs(jobs, LL.mean(1))
         if not R:
             return None, -np.inf
@@ -107,6 +115,7 @@ class Search:
             add = np.where(CO[:, sp] > 0, CO[:, sp], 0.0)[:, None] * CSs[pi, :, sp]
             sc = w @ np.maximum(base + add, 0)
             sc[list(S)] = -1
+            sc[np.isin(self.group, list(self.taken(S, sp)))] = -1          # one source per group
             out[sp] = [c for c in np.argsort(-sc, kind="stable")[:top] if sc[c] > 0]
         return out
 
