@@ -321,3 +321,15 @@ def test_chain_mixmodel_tables(data):
     r = subprocess.run([sys.executable, TOOL, "tables", "--chain", str(out), "--palettes", str(data / "pal.npz")],
                        capture_output=True, text=True)
     assert r.returncode == 0 and "2 floor tables" in r.stdout
+
+
+def test_chain_include_always_on(data):
+    """chain --include: the named sources are in the pool from the first floor on, even if the search would not add them"""
+    out = data / "chain_inc"
+    subprocess.run([sys.executable, TOOL, "chain", "--palettes", str(data / "pal.npz"), "--targets", str(data / "targets.tsv"),
+                    "--sources", str(data / "sources.tsv"), "--out", str(out), "--threads", "2", "--kmin", "1", "--kmax", "6",
+                    "--floors", "2000", "--membership", "fixed", "--add-max", "3", "--include", "src2,src7"],
+                   check=True, capture_output=True)
+    P = pd.read_csv(out / "floor_2000" / "pool.tsv", sep="\t")
+    assert {"src2", "src7"} <= set(P.source)
+    assert {f"src{k}" for k in TRUE} <= set(P.source)

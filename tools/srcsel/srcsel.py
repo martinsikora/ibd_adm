@@ -184,7 +184,8 @@ def cmd_chain(a):
     targets.tsv column source_member); fit (default): they are fitted, left out of their own source.
     --block-by: target column used as jackknife block (default: the block column).
     --min-keys N: a floor adds no sources (and grow switches nothing) when its selecting targets span < N keys.
-    --switch-se m: grow switches a subgroup only if the gain exceeds m jackknife SE (default 0: any gain)."""
+    --switch-se m: grow switches a subgroup only if the gain exceeds m jackknife SE (default 0: any gain).
+    --include: sources in every model from the first floor on (e.g. always-on deep proxies); they must qualify there."""
     pal = P.Palettes(a.palettes)
     T, S = _read(a.targets), _read(a.sources)
     if "age" not in T or "age" not in S:
@@ -195,6 +196,10 @@ def cmd_chain(a):
     F = sorted(_ints(a.floors), reverse=True)
     lim = (np.floor(T.age.values.astype(float) / a.bin) + 1) * a.bin + a.gap
     pool, cur = {}, {}                                             # source -> entry floor / current subgroup
+    always = _names(a.include)
+    bad = sorted(set(always) - set(S.source))
+    if bad:
+        raise SystemExit(f"--include: unknown source(s) {bad[:5]}")
 
     def qualifying(f):
         """source -> qualifying subgroups at floor f, oldest first"""
@@ -231,10 +236,11 @@ def cmd_chain(a):
         new = [S[(S.source == s) & (S["sub"] == q[0]) & (S.age >= f)] for s, q in Q.items() if s not in pool]
         Sf = pd.concat(base + new) if base + new else S.iloc[:0]
         inc = os.path.join(out, "pool_in.txt")
-        open(inc, "w").write("".join(s + "\n" for s in pool))
+        keep = list(pool) + [s for s in always if s not in pool]
+        open(inc, "w").write("".join(s + "\n" for s in keep))
         b = argparse.Namespace(**vars(a))
-        b.include, b.fixed, b.floor = ("@" + inc) if pool else None, None, f
-        b.kmin, b.kmax = (a.kmin, a.kmax) if not pool else (len(pool), len(pool) + a.add_max)
+        b.include, b.fixed, b.floor = ("@" + inc) if keep else None, None, f
+        b.kmin, b.kmax = (max(a.kmin, len(keep)), a.kmax) if not pool else (len(pool), len(pool) + a.add_max)
         L = run_one(pal, T, Sf, model.Rule(min_n=a.min_n), b, out, selects=sel)
         path = pd.read_csv(os.path.join(out, "path.tsv"), sep="\t")
         chosen = path.sources[int(L.step[L.rule == a.rule].iloc[0])].split(";")
@@ -446,6 +452,7 @@ def main():
     p.add_argument("--block-by", help="target column to use as jackknife block (default: block)")
     p.add_argument("--min-keys", type=int, default=0, help="no additions/switches when selecting targets span fewer keys")
     p.add_argument("--switch-se", type=float, default=0.0, help="grow: switch only if gain > this many jackknife SE")
+    p.add_argument("--include", help="sources always in the pool from the first floor on (comma list or @file)")
     g = p.add_argument_group("search (first floor: kmin..kmax; later floors: pool .. pool + add-max)")
     g.add_argument("--kmin", type=int, default=5)
     g.add_argument("--kmax", type=int, default=30)
