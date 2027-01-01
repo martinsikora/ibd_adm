@@ -31,16 +31,16 @@ never a reason to drop a source. Here O is correctly given weight about 0.
 on flagged sources. For the 12 X individuals the risk on the `raw` scale is `none` for 12, `LOW` for 0, `MODERATE` for 0
 and `HIGH` for 0. On `raw` palettes a low-R source is not deflated (the fit has a free scale), so only a source whose R is at least
 `mixture.r_empty_fold` (100) times below the median, one with an almost empty palette, is flagged; O is 7.6 times below, so no source is.
-On the `normalized` scale (the variant on [page 7](7-variants.md)) the same source is `WARN` and its weight is divided by R: the risk is `none` for 11, `LOW` for 0, `MODERATE` for 1 and `HIGH` for 0; the highest-risk target (X_012) has a raw weight of 0.0113 on O, which becomes a corrected share of 0.089, an upper bound on what O could contribute and not a proportion.
+On the `normalized` scale (the variant on [page 7](7-variants.md)) the same source is `WARN` and its weight is divided by R: the risk is `none` for 11, `LOW` for 0, `MODERATE` for 1 and `HIGH` for 0; the highest-risk target (X_012) has a raw weight of 0.0112 on O, which becomes a corrected share of 0.089, an upper bound on what O could contribute and not a proportion.
 
 The four targets with the largest `res_ratio`:
 
 | sample_id | q_flagged | top_flagged_source | risk | res_ratio | poor_fit |
 |---|---|---|---|---|---|
-| X_012 | 0.0000 | - | none | 1.45 | no |
+| X_012 | 0.0000 | - | none | 1.44 | no |
 | X_001 | 0.0000 | - | none | 1.27 | no |
-| X_010 | 0.0000 | - | none | 1.06 | no |
-| X_006 | 0.0000 | - | none | 1.05 | no |
+| X_006 | 0.0000 | - | none | 1.06 | no |
+| X_008 | 0.0000 | - | none | 1.06 | no |
 
 `res_ratio` is the target's residual over the median of the targets; `poor_fit` is `yes` at 3 or more.
 
