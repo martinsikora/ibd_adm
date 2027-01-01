@@ -196,7 +196,7 @@ mixture:
 
 Allowed keys: `palette_scale`, `seed`, `cv`, `two_stage_se`, `genome_length_cm`, the Bayesian sampler settings (`mcmc_iter`,
 `burnin`, `thin`, `proposal_scale`, `mcmc_chains`, `adapt_burnin_frac`, `adapt_interval`, `adapt_target_accept`,
-`local_move_prob`, `mcmc_swap_prob`, `mcmc_swap_out_prob`) and the active-source settings (`mean_active_sources`, `active_eps`, `hybrid_active_search`,
+`local_move_prob`, `mcmc_swap_prob`, `mcmc_swap_out_prob`, `mcmc_ridge_prob`, `ess_max_lag`) and the active-source settings (`mean_active_sources`, `active_eps`, `hybrid_active_search`,
 `max_active_sources`, `active_search_slots`, `active_search_iter`, `active_search_burnin`, `active_search_thin`,
 `active_search_jump_prob`, `active_search_init`, `active_search_init_min`). The other `mixture.*` keys (`method`, `threads`, `marker_file`, the R-flag and diagnostic
 thresholds, `auto_*`) decide which outputs exist or how they are summarized and stay global; `panel.yml` rejects them.
@@ -280,6 +280,8 @@ Compare models on the same folds, as a paired per-target difference in `ll_test`
 | `mixture.adapt_target_accept` | `0.01` | fraction | Target acceptance rate for adaptation. |
 | `mixture.local_move_prob` | `1.0` | prob | Probability of a local (vs global) move. |
 | `mixture.mcmc_swap_prob` | `0.1` | prob | Share of MCMC steps that exchange the weights of an active source and another selected source (jumps between near-substitutable sources). `0` reproduces fits made before 2026-12-30. |
+| `mixture.mcmc_ridge_prob` | `0.2` | prob | Share of MCMC steps along the directions in which source weights trade off, learned by each chain from the covariance of its weights over burn-in steps 50-75%; the step size adapts to 23.4% acceptance until the end of burn-in and is then fixed. Speeds up chains on ridges of near-substitutable sources; the output gains `ridge_accept_rate`. `0` reproduces fits made before 2027-01-01. |
+| `mixture.ess_max_lag` | `0` | int | Autocorrelation lags (kept samples) used for the Bayesian ESS; `0` = all, until the autocorrelation dies out. The earlier `200` overstated the ESS of slowly moving chains. |
 | `mixture.mcmc_swap_out_prob` | `0.1` | prob | Share of MCMC steps that replace a selected source by one outside the `max_active_sources` picked by the active search, so the selected set is sampled too (with a set-count correction that keeps the prior on the active sources as with a fixed set); only used when a mixture has more sources than that. With it, ESS / R-hat cover every source that was active at some kept sample, and the output gains `swap_out_accept_rate` and `sources_visited_n`. `0` = fixed set. |
 | `mixture.mean_active_sources` | `6.0` | number | Prior mean number of active sources. |
 | `mixture.two_stage_se` | `false` | bool | Bayesian two-stage SE. `false`: `se` is the posterior SD of the single fit, whose likelihood has a fixed 20000 observations; it is too narrow. `true`: a second fit on the same sources, with `mixture.genome_length_cm` observations, gives the `se`; the weights stay those of the fixed fit. Doubles the Bayesian run time. |

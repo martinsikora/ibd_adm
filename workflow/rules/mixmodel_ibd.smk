@@ -89,6 +89,8 @@ def mixmodel_extra_args(method, scale, panel):
             f" --local_move_prob {f['local_move_prob']}"
             f" --mcmc_swap_prob {f['mcmc_swap_prob']}"
             f" --mcmc_swap_out_prob {f['mcmc_swap_out_prob']}"
+            f" --mcmc_ridge_prob {f['mcmc_ridge_prob']}"
+            f" --ess_max_lag {f['ess_max_lag']}"
             f" --mean_active_sources {f['mean_active_sources']}"
             f" --active_eps {f['active_eps']}"
             f" --hybrid_active_search {f['hybrid_active_search']}"

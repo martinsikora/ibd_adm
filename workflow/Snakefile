@@ -447,6 +447,9 @@ MIX_LOCAL_MOVE_PROB = float(config.get("mixture", {}).get("local_move_prob", 1.0
 ## swap moves in the main MCMC: within the selected sources, and with sources outside them (see config.yml)
 MIX_MCMC_SWAP_PROB = float(config.get("mixture", {}).get("mcmc_swap_prob", 0.1))
 MIX_MCMC_SWAP_OUT_PROB = float(config.get("mixture", {}).get("mcmc_swap_out_prob", 0.1))
+## ridge move (steps along learned trade-off directions) and ESS lags (0 = all); see config.yml
+MIX_MCMC_RIDGE_PROB = float(config.get("mixture", {}).get("mcmc_ridge_prob", 0.2))
+MIX_ESS_MAX_LAG = int(config.get("mixture", {}).get("ess_max_lag", 0))
 MIX_MEAN_ACTIVE_SOURCES = float(config.get("mixture", {}).get("mean_active_sources", 6.0))
 MIX_ACTIVE_EPS = float(config.get("mixture", {}).get("active_eps", 1e-4))
 MIX_HYBRID_ACTIVE_SEARCH = int(config.get("mixture", {}).get("hybrid_active_search", 1))
@@ -546,6 +549,8 @@ _MIX_FIT_KEYS = {
     "local_move_prob": (float, MIX_LOCAL_MOVE_PROB),
     "mcmc_swap_prob": (float, MIX_MCMC_SWAP_PROB),
     "mcmc_swap_out_prob": (float, MIX_MCMC_SWAP_OUT_PROB),
+    "mcmc_ridge_prob": (float, MIX_MCMC_RIDGE_PROB),
+    "ess_max_lag": (int, MIX_ESS_MAX_LAG),
     "mean_active_sources": (float, MIX_MEAN_ACTIVE_SOURCES),
     "active_eps": (float, MIX_ACTIVE_EPS),
     "hybrid_active_search": (int, MIX_HYBRID_ACTIVE_SEARCH),
@@ -585,6 +590,8 @@ def mix_fit(panel):
         if not (0 <= out["mcmc_swap_prob"] and 0 <= out["mcmc_swap_out_prob"]
                 and out["mcmc_swap_prob"] + out["mcmc_swap_out_prob"] < 1):
             raise ValueError(f"{where}: mixture.mcmc_swap_prob and mcmc_swap_out_prob must be >= 0 with sum < 1")
+        if not 0 <= out["mcmc_ridge_prob"] < 1:
+            raise ValueError(f"{where}: mixture.mcmc_ridge_prob must be in [0, 1)")
         if out["two_stage_se"] and out["genome_length_cm"] <= 0:
             raise ValueError(f"{where}: mixture.genome_length_cm must be > 0 when two_stage_se is true")
         out["se_genome_length_cm"] = out["genome_length_cm"] if out["two_stage_se"] else 0.0

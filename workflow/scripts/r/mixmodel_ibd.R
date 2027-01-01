@@ -142,11 +142,39 @@ log_ddirichlet <- function(x, alpha) {
     sum(lgamma(alpha))
 }
 
+## ESS with Geyer's initial positive sequence over all lags (autocorrelation by FFT), for --ess_max_lag 0. The default
+## (max_lag 200 kept samples) stops early and overstates the ESS of chains that move slowly along a ridge.
+ess_full <- function(x) {
+  n <- length(x)
+  x <- x - mean(x)
+  if (sum(x^2) == 0) {
+    return(n)
+  }
+  m <- 2L^ceiling(log2(2 * n))
+  f <- fft(c(x, rep(0, m - n)))
+  ac <- Re(fft(Mod(f)^2, inverse = TRUE))[seq_len(n)] / m
+  ac <- ac / ac[1]
+  tau <- 1
+  k <- 2L
+  while (k + 1L <= n) {
+    pair_sum <- ac[k] + ac[k + 1L]
+    if (!is.finite(pair_sum) || pair_sum < 0) {
+      break
+    }
+    tau <- tau + 2 * pair_sum
+    k <- k + 2L
+  }
+  max(1, min(n, n / tau))
+}
+
 ess_1d <- function(x, max_lag = 200L) {
   x <- as.numeric(x)
   n <- length(x)
   if (n < 3) {
     return(NA_real_)
+  }
+  if (max_lag <= 0) {
+    return(ess_full(x))
   }
   x <- x - mean(x)
   v <- sum(x^2) / n
@@ -220,6 +248,13 @@ safe_pnnls <- function(source_mat, y, raw = FALSE) {
   p / s
 }
 
+## --trace_dir: write a table (tab-separated, gzip if the name ends in .gz). Tracing draws no random numbers.
+write_trace <- function(df, path) {
+  con <- if (grepl("[.]gz$", path)) gzfile(path, "w") else file(path, "w")
+  on.exit(close(con))
+  write.table(df, con, sep = "\t", quote = FALSE, row.names = FALSE)
+}
+
 select_active_sources_slots <- function(
     y,
     source_mat,
@@ -233,9 +268,11 @@ select_active_sources_slots <- function(
     n_copies = 20000,
     raw_scale = FALSE,
     init = "random",
-    init_min = 0.01
+    init_min = 0.01,
+    trace_prefix = NULL
 ) {
   k <- ncol(source_mat)
+  src_names <- if (is.null(colnames(source_mat))) as.character(seq_len(k)) else colnames(source_mat)
   if (k <= 1 || max_active_sources >= k) {
     return(seq_len(k))
   }
@@ -278,6 +315,16 @@ select_active_sources_slots <- function(
   slots_prev <- slots
   kept <- list()
   keep_i <- 0L
+  tracing <- !is.null(trace_prefix)
+  if (tracing) {
+    tr_ll <- numeric(n_iter); tr_acc <- logical(n_iter); tr_out <- integer(n_iter); tr_in <- integer(n_iter)
+    tr_nrep <- integer(n_iter); tr_nact <- integer(n_iter)
+    share_it <- c(0L, seq(100L, n_iter, by = 100L))
+    tr_share <- matrix(NA_real_, nrow = length(share_it), ncol = k)
+    tr_share[1, ] <- tabulate(slots, nbins = k) / num_slots
+    tr_ll0 <- ll_prev
+    tr_nact0 <- length(unique(slots))
+  }
 
   for (it in seq_len(n_iter)) {
     uniq <- sort(unique(slots))
@@ -318,6 +365,11 @@ select_active_sources_slots <- function(
     } else {
       slots <- slots_prev
     }
+    if (tracing) {
+      tr_ll[it] <- ll_prev; tr_acc[it] <- identical(slots, slots_prop); tr_out[it] <- donor_out; tr_in[it] <- donor_in
+      tr_nrep[it] <- n_replace; tr_nact[it] <- length(unique(slots))
+      if (it %% 100L == 0L) tr_share[match(it, share_it), ] <- tabulate(slots, nbins = k) / num_slots
+    }
 
     if (it > burnin && ((it - burnin) %% thin == 0)) {
       keep_i <- keep_i + 1L
@@ -332,6 +384,17 @@ select_active_sources_slots <- function(
   p_mean <- colMeans(do.call(rbind, kept))
   ord <- order(-p_mean, -p_nnls)
   selected <- c(forced, setdiff(ord, forced))[seq_len(max_active_sources)]
+  if (tracing) {
+    write_trace(data.frame(step = c(0L, seq_len(n_iter)), loglik = c(tr_ll0, tr_ll), accepted = c(NA, tr_acc),
+                           source_out = c(NA, src_names[tr_out]), source_in = c(NA, src_names[tr_in]),
+                           slots_moved = c(NA, tr_nrep), n_sources = c(tr_nact0, tr_nact)),
+                paste0(trace_prefix, ".search_steps.tsv.gz"))
+    colnames(tr_share) <- src_names
+    write_trace(cbind(data.frame(step = share_it), tr_share), paste0(trace_prefix, ".search_shares.tsv.gz"))
+    write_trace(data.frame(source = src_names, p_nnls_full = p_nnls, forced = seq_len(k) %in% forced, search_share = p_mean,
+                           selected = seq_len(k) %in% selected, rank = match(seq_len(k), c(forced, setdiff(ord, forced)))),
+                paste0(trace_prefix, ".search_pick.tsv"))
+  }
   selected[order(selected)]
 }
 
@@ -366,6 +429,10 @@ infer_sourcefind <- function(
     active_search_init_min = 0.01,
     swap_prob = 0,
     swap_out_prob = 0,
+    trace_prefix = NULL,
+    trace_every = 100,
+    ridge_prob = 0,
+    ess_max_lag = 200,
     se_n_copies = 0,
     selected_idx_override = NULL
 ) {
@@ -374,7 +441,7 @@ infer_sourcefind <- function(
   if (se_n_copies > 0 && se_n_copies != n_copies) {
     call_args <- as.list(environment())
     fit_p <- do.call(infer_sourcefind, modifyList(call_args, list(se_n_copies = 0)))
-    fit_se <- do.call(infer_sourcefind, modifyList(call_args, list(se_n_copies = 0, n_copies = se_n_copies,
+    fit_se <- do.call(infer_sourcefind, modifyList(call_args, list(se_n_copies = 0, n_copies = se_n_copies, trace_prefix = NULL,
                                                                    selected_idx_override = fit_p$selected_idx)))
     fit_p$se <- fit_se$se
     return(fit_p)
@@ -411,7 +478,8 @@ infer_sourcefind <- function(
       n_copies = n_copies,
       raw_scale = raw_scale,
       init = active_search_init,
-      init_min = active_search_init_min
+      init_min = active_search_init_min,
+      trace_prefix = trace_prefix
     )
   }
 
@@ -470,7 +538,19 @@ infer_sourcefind <- function(
   chain_prop_final <- numeric(n_chains)
   chain_swap <- rep(NA_real_, n_chains)
   chain_swap_out <- rep(NA_real_, n_chains)
+  chain_ridge <- rep(NA_real_, n_chains)
+  ## ridge move (ridge_prob > 0): each chain learns the covariance of the source weights over burn-in steps 50-75%
+  ## (every 10th step), then proposes p + scale * v with v ~ N(0, covariance) over the sources of the current set whose
+  ## weight varied (sd > 0.005), centred to keep the sum, so weight moves along the directions sources trade off in.
+  ## The proposal is symmetric; steps leaving the simplex are rejected. Its scale adapts to ~0.234 acceptance until
+  ## the end of burn-in and is then fixed, so the chain after burn-in is a valid Metropolis chain.
+  use_ridge <- ridge_prob > 0 && k_fit > 2
   k_rec <- if (use_out) k else k_fit
+  tracing <- !is.null(trace_prefix)
+  src_names <- if (is.null(colnames(source_mat))) as.character(seq_len(k)) else colnames(source_mat)
+  if (tracing) {
+    tr_rows <- list(); tr_blocks <- list(); tr_events <- list()
+  }
   chain_ess <- matrix(NA_real_, nrow = n_chains, ncol = k_rec)
 
   for (chain_idx in seq_len(n_chains)) {
@@ -493,6 +573,25 @@ infer_sourcefind <- function(
     swap_acc <- 0L
     out_tried <- 0L
     out_acc <- 0L
+    if (use_ridge) {
+      r_start <- floor(burnin * 0.5); r_ready <- max(r_start + 20L, floor(burnin * 0.75))
+      r_n <- 0; r_mean <- numeric(k); r_M2 <- matrix(0, k, k); r_Sigma <- NULL; r_scale <- NA_real_
+      r_key <- ""; r_B <- NULL; r_R <- integer(0); r_tried <- 0L; r_acc <- 0L; r_bt <- 0L; r_ba <- 0L
+    }
+    if (tracing) {
+      n_tr <- floor(n_iter / trace_every) + 1L
+      tr_it <- integer(n_tr); tr_lp <- numeric(n_tr); tr_llk <- numeric(n_tr); tr_na <- integer(n_tr); tr_sc <- numeric(n_tr)
+      tr_w <- matrix(0, nrow = n_tr, ncol = k); tr_j <- 0L
+      rec_state <- function(it) {
+        tr_j <<- tr_j + 1L; tr_it[tr_j] <<- it; tr_lp[tr_j] <<- lp_curr
+        tr_llk[tr_j] <<- n_copies * sum(y * log(pmax(model_pred(S_cur, p_curr, raw_scale), 1e-16)))
+        tr_na[tr_j] <<- sum(p_curr > active_eps); tr_sc[tr_j] <<- proposal_scale_chain
+        tr_w[tr_j, sel_cur] <<- p_curr
+      }
+      rec_state(0L)
+      bt <- c(local = 0L, global = 0L, swap = 0L, swap_out = 0L, ridge = 0L); ba <- bt
+      ev <- list(); ev_j <- 0L
+    }
 
     for (i in seq_len(n_iter)) {
       ## swap move (swap_prob > 0): exchange the weights of an active source (p > active_eps) and any other selected
@@ -505,7 +604,19 @@ infer_sourcefind <- function(
       ## weight vector are unchanged), so acceptance is the likelihood ratio.
       do_out <- use_out && (runif(1) < swap_out_prob)
       do_swap <- !do_out && (swap_prob > 0) && (k_fit > 1) && (runif(1) < swap_prob)
-      do_local_move <- !do_out && !do_swap && (k_fit > 1) && (runif(1) < local_move_prob)
+      do_ridge <- FALSE
+      if (use_ridge) {
+        if (i > r_start && i <= r_ready && i %% 10L == 0L) {
+          full <- numeric(k); full[sel_cur] <- p_curr
+          r_n <- r_n + 1; dlt <- full - r_mean; r_mean <- r_mean + dlt / r_n; r_M2 <- r_M2 + outer(dlt, full - r_mean)
+        }
+        if (i == r_ready + 1L && r_n > 2) {
+          r_Sigma <- r_M2 / (r_n - 1)
+          r_scale <- 2.38 / sqrt(max(2, sum(sqrt(pmax(diag(r_Sigma), 0)) > 0.005)))
+        }
+        do_ridge <- !do_out && !do_swap && !is.null(r_Sigma) && (runif(1) < ridge_prob)
+      }
+      do_local_move <- !do_out && !do_swap && !do_ridge && (k_fit > 1) && (runif(1) < local_move_prob)
       if (do_out) {
         cand <- seq_len(k_fit)
         if (runif(1) < 0.5) {
@@ -518,6 +629,7 @@ infer_sourcefind <- function(
         S_prop <- S_cur
         S_prop[, slot] <- source_mat[, j_new]
         p_prop <- p_curr
+        ev_a <- sel_cur[slot]; ev_b <- j_new; ev_wa <- p_curr[slot]; ev_wb <- 0
         lp_prop <- log_post(p_prop, S_prop)
         log_a <- lp_prop - lp_curr
         out_tried <- out_tried + 1L
@@ -529,9 +641,33 @@ infer_sourcefind <- function(
         i_to <- others[sample.int(length(others), size = 1)]
         p_prop <- p_curr
         p_prop[c(i_from, i_to)] <- p_curr[c(i_to, i_from)]
+        ev_a <- sel_cur[i_from]; ev_b <- sel_cur[i_to]; ev_wa <- p_curr[i_from]; ev_wb <- p_curr[i_to]
         lp_prop <- log_post(p_prop)
         log_a <- lp_prop - lp_curr
         swap_tried <- swap_tried + 1L
+      } else if (do_ridge) {
+        key <- paste(sel_cur, collapse = ",")
+        if (!identical(key, r_key)) {
+          Ss <- r_Sigma[sel_cur, sel_cur, drop = FALSE]
+          r_R <- which(sqrt(pmax(diag(Ss), 0)) > 0.005)
+          r_B <- NULL
+          if (length(r_R) >= 2) {
+            e <- eigen(Ss[r_R, r_R, drop = FALSE], symmetric = TRUE)
+            r_B <- e$vectors %*% diag(sqrt(pmax(e$values, 0)), length(r_R))
+          }
+          r_key <- key
+        }
+        p_prop <- p_curr
+        if (is.null(r_B)) {
+          lp_prop <- -Inf
+        } else {
+          v <- as.vector(r_B %*% rnorm(ncol(r_B)))
+          v <- v - mean(v)
+          p_prop[r_R] <- p_prop[r_R] + r_scale * v
+          lp_prop <- if (any(p_prop[r_R] <= 0)) -Inf else log_post(p_prop)
+        }
+        log_a <- lp_prop - lp_curr
+        r_tried <- r_tried + 1L
       } else if (do_local_move) {
         pair <- sample.int(k_fit, size = 2, replace = FALSE)
         i_from <- pair[1]
@@ -561,6 +697,7 @@ infer_sourcefind <- function(
         accepted <- accepted + 1L
         accepted_step <- TRUE
         if (do_swap) swap_acc <- swap_acc + 1L
+        if (do_ridge) r_acc <- r_acc + 1L
         if (do_out) {
           out_acc <- out_acc + 1L
           S_cur <- S_prop
@@ -568,7 +705,16 @@ infer_sourcefind <- function(
         }
       }
 
-      if (i <= adapt_phase && !do_swap && !do_out) {
+      if (do_ridge && i <= burnin) {
+        r_bt <- r_bt + 1L
+        if (accepted_step) r_ba <- r_ba + 1L
+        if (r_bt >= 100L) {
+          r_scale <- r_scale * exp((r_ba / r_bt - 0.234) * 1.5)
+          r_bt <- 0L; r_ba <- 0L
+        }
+      }
+
+      if (i <= adapt_phase && !do_swap && !do_out && !do_ridge) {
         block_len <- block_len + 1L
         if (accepted_step) {
           accepted_block <- accepted_block + 1L
@@ -581,6 +727,25 @@ infer_sourcefind <- function(
           block_len <- 0L
           accepted_block <- 0L
         }
+      }
+
+      if (tracing) {
+        mt <- if (do_out) "swap_out" else if (do_swap) "swap" else if (do_ridge) "ridge" else if (do_local_move) "local" else "global"
+        bt[mt] <- bt[mt] + 1L
+        if (accepted_step) {
+          ba[mt] <- ba[mt] + 1L
+          if ((do_swap || do_out) && max(ev_wa, ev_wb) > active_eps) {
+            ev_j <- ev_j + 1L
+            ev[[ev_j]] <- data.frame(chain = chain_idx, iter = i, move = mt, source_from = src_names[ev_a],
+                                     source_to = src_names[ev_b], weight_from = ev_wa, weight_to = ev_wb)
+          }
+        }
+        if (i %% 1000L == 0L) {
+          tr_blocks[[length(tr_blocks) + 1L]] <- data.frame(chain = chain_idx, iter_end = i, move = names(bt), tried = as.integer(bt),
+                                                             accepted = as.integer(ba), proposal_scale = proposal_scale_chain)
+          bt[] <- 0L; ba[] <- 0L
+        }
+        if (i %% trace_every == 0L) rec_state(i)
       }
 
       if (i > burnin && ((i - burnin) %% thin == 0)) {
@@ -596,16 +761,24 @@ infer_sourcefind <- function(
     }
 
     chain_samples[[chain_idx]] <- samples
+    if (tracing) {
+      colnames(tr_w) <- src_names
+      tr_rows[[chain_idx]] <- cbind(data.frame(chain = chain_idx, iter = tr_it[seq_len(tr_j)], log_post = tr_lp[seq_len(tr_j)],
+                                               loglik = tr_llk[seq_len(tr_j)], n_active = tr_na[seq_len(tr_j)],
+                                               proposal_scale = tr_sc[seq_len(tr_j)]), tr_w[seq_len(tr_j), , drop = FALSE])
+      if (ev_j > 0) tr_events[[chain_idx]] <- do.call(rbind, ev)
+    }
     chain_accept[chain_idx] <- accepted / n_iter
     if (use_out) {
       nz <- which(colSums(samples) > 0)            # sources that were in this chain's set at some kept sample
-      chain_ess[chain_idx, nz] <- apply(samples[, nz, drop = FALSE], 2, ess_1d)
+      chain_ess[chain_idx, nz] <- apply(samples[, nz, drop = FALSE], 2, ess_1d, max_lag = ess_max_lag)
     } else {
-      chain_ess[chain_idx, ] <- apply(samples, 2, ess_1d)
+      chain_ess[chain_idx, ] <- apply(samples, 2, ess_1d, max_lag = ess_max_lag)
     }
     chain_prop_final[chain_idx] <- proposal_scale_chain
     chain_swap[chain_idx] <- if (swap_tried > 0) swap_acc / swap_tried else NA_real_
     chain_swap_out[chain_idx] <- if (out_tried > 0) out_acc / out_tried else NA_real_
+    if (use_ridge) chain_ridge[chain_idx] <- if (r_tried > 0) r_acc / r_tried else NA_real_
   }
 
   pooled_samples <- do.call(rbind, chain_samples)
@@ -633,6 +806,19 @@ infer_sourcefind <- function(
   p_med <- p_med / sum(p_med)                     # posterior median per source, renormalised to sum to 1
   pred <- model_pred(source_mat, p_mean, raw_scale)
   res_norm <- sqrt(mean((pred - y)^2))
+  if (tracing) {
+    write_trace(do.call(rbind, tr_rows), paste0(trace_prefix, ".mcmc_trace.tsv.gz"))
+    write_trace(do.call(rbind, tr_blocks), paste0(trace_prefix, ".mcmc_blocks.tsv.gz"))
+    evs <- do.call(rbind, tr_events[!vapply(tr_events, is.null, logical(1))])
+    if (is.null(evs)) evs <- data.frame(chain = integer(0), iter = integer(0), move = character(0), source_from = character(0),
+                                        source_to = character(0), weight_from = numeric(0), weight_to = numeric(0))
+    write_trace(evs, paste0(trace_prefix, ".mcmc_events.tsv.gz"))
+    rh <- rep(NA_real_, k); es <- rep(NA_real_, k)
+    rh[rec_idx[rec_cols]] <- rhat_vec; es[rec_idx[rec_cols]] <- ess_vec
+    write_trace(data.frame(source = src_names, selected = seq_len(k) %in% selected_idx, p_mean = p_mean, p_sd = p_sd, p_median = p_med,
+                           rhat = rh, ess = es, res_norm = res_norm, burnin = burnin, n_iter = n_iter, n_chains = n_chains),
+                paste0(trace_prefix, ".mcmc_summary.tsv"))
+  }
 
   list(
     p = p_mean,
@@ -654,7 +840,8 @@ infer_sourcefind <- function(
     proposal_scale_final = median(chain_prop_final),
     swap_accept_rate = if (swap_prob > 0) mean(chain_swap, na.rm = TRUE) else NULL,
     swap_out_accept_rate = if (use_out) mean(chain_swap_out, na.rm = TRUE) else NULL,
-    sources_visited_n = if (use_out) length(rec_cols) else NULL
+    sources_visited_n = if (use_out) length(rec_cols) else NULL,
+    ridge_accept_rate = if (use_ridge) mean(chain_ridge, na.rm = TRUE) else NULL
   )
 }
 
@@ -799,6 +986,31 @@ parser$add_argument("--mcmc_swap_prob",
   default = 0,
   help = paste("Probability of a swap proposal in the main MCMC: exchange the weights of an active and another selected",
                "source; 0 = off, the earlier sampler [default %(default)s]")
+)
+
+parser$add_argument("--mcmc_ridge_prob",
+  action = "store",
+  dest = "mcmc_ridge_prob",
+  type = "double",
+  default = 0,
+  help = paste("Probability of a ridge proposal in the main MCMC: a step along the covariance of the source weights",
+               "learned during burn-in, for sources that trade off against each other; 0 = off [default %(default)s]")
+)
+
+parser$add_argument("--ess_max_lag",
+  action = "store",
+  dest = "ess_max_lag",
+  type = "integer",
+  default = 200,
+  help = "Autocorrelation lags (kept samples) used for ESS; <= 0 = all, until the autocorrelation dies out [default %(default)s]"
+)
+
+parser$add_argument("--trace_dir",
+  action = "store",
+  dest = "trace_dir",
+  default = NULL,
+  help = paste("Bayesian only: write per-target trajectory tables (active search steps, MCMC states every 100 steps, move",
+               "acceptance per 1000 steps, swap events, summary) to this folder; meant for small test runs [default none]")
 )
 
 parser$add_argument("--mcmc_swap_out_prob",
@@ -1018,8 +1230,12 @@ if (args$method == "bayesian" && (args$mcmc_chains < 1 || args$adapt_burnin_frac
 if (args$method == "bayesian" && (args$local_move_prob < 0 || args$local_move_prob > 1 || args$active_eps <= 0 || args$mean_active_sources < 0)) {
   stop("For Bayesian mode: require 0 <= local_move_prob <= 1, active_eps > 0, and mean_active_sources >= 0")
 }
+if (!is.null(args$trace_dir)) dir.create(args$trace_dir, recursive = TRUE, showWarnings = FALSE)
 if (args$method == "bayesian" && (args$mcmc_swap_prob < 0 || args$mcmc_swap_out_prob < 0 || args$mcmc_swap_prob + args$mcmc_swap_out_prob >= 1)) {
   stop("--mcmc_swap_prob and --mcmc_swap_out_prob must be >= 0 with sum < 1")
+}
+if (args$method == "bayesian" && (args$mcmc_ridge_prob < 0 || args$mcmc_ridge_prob >= 1)) {
+  stop("--mcmc_ridge_prob must be in [0, 1)")
 }
 if (args$method == "bayesian" && !(args$active_search_init %in% c("random", "nnls"))) {
   stop("--active_search_init must be random or nnls")
@@ -1286,7 +1502,9 @@ cv_bayes_fit <- function(y, S) {
     active_search_init = args$active_search_init,
     active_search_init_min = args$active_search_init_min,
     swap_prob = args$mcmc_swap_prob,
-    swap_out_prob = args$mcmc_swap_out_prob
+    swap_out_prob = args$mcmc_swap_out_prob,
+    ridge_prob = args$mcmc_ridge_prob,
+    ess_max_lag = args$ess_max_lag
   )$p
 }
 
@@ -1432,7 +1650,10 @@ if (args$method == "bayesian") {
     active_search_init = args$active_search_init,
     active_search_init_min = args$active_search_init_min,
     swap_prob = args$mcmc_swap_prob,
-    swap_out_prob = args$mcmc_swap_out_prob
+    swap_out_prob = args$mcmc_swap_out_prob,
+    ridge_prob = args$mcmc_ridge_prob,
+    ess_max_lag = args$ess_max_lag,
+    trace_prefix = if (is.null(args$trace_dir)) NULL else file.path(args$trace_dir, x)
     )
 
     tibble(
@@ -1469,7 +1690,8 @@ if (args$method == "bayesian") {
       proposal_scale_final = fit$proposal_scale_final,
       swap_accept_rate = fit$swap_accept_rate,
       swap_out_accept_rate = fit$swap_out_accept_rate,
-      sources_visited_n = fit$sources_visited_n
+      sources_visited_n = fit$sources_visited_n,
+      ridge_accept_rate = fit$ridge_accept_rate
     )
   }, .options = furrr_options(seed = TRUE))
 } else {
@@ -1636,7 +1858,7 @@ p_full <- p_full |>
     by = c("sample_id" = "sample_id")
   ) |>
   mutate(group = "target") |>
-  select(sample_id, label, pop_id, group, source_pop, p, any_of("p_median"), se, res_norm, res_norm_rmse, res_norm_ex_self, self_share, self_is_source, accept_rate, accept_rate_min, accept_rate_max, ess_min, ess_median, rhat_max, rhat_median, active_sources_median, selected_sources_n, n_keep, n_chains, proposal_scale_final, any_of(c("swap_accept_rate", "swap_out_accept_rate", "sources_visited_n")))
+  select(sample_id, label, pop_id, group, source_pop, p, any_of("p_median"), se, res_norm, res_norm_rmse, res_norm_ex_self, self_share, self_is_source, accept_rate, accept_rate_min, accept_rate_max, ess_min, ess_median, rhat_max, rhat_median, active_sources_median, selected_sources_n, n_keep, n_chains, proposal_scale_final, any_of(c("swap_accept_rate", "swap_out_accept_rate", "sources_visited_n", "ridge_accept_rate")))
 
 p_source <- group_map |>
   filter(

@@ -259,6 +259,15 @@ mixture:
   # -> 0.050/0.11, seed-vs-seed p90 0.19 -> 0.07; about +15-25% runtime. Default since 2026-12-31; 0 = fixed set.
   mcmc_swap_prob: 0.1
   mcmc_swap_out_prob: 0.1
+  # mcmc_ridge_prob: share of steps along the directions in which source weights trade off, learned by each chain over
+  # burn-in steps 50-75% (covariance of the weights; step size tuned to 23.4% acceptance until the end of burn-in, then
+  # fixed). Tested 2027-01-01 on 8 wb3 targets with such trade-offs (10 controls): autocorrelation time 41k -> 17k
+  # steps, R-hat 1.12 -> 1.03, chain disagreement 0.15 -> 0.08, same posterior; controls unchanged; runtime +3%.
+  # 0 = off (earlier fits).
+  mcmc_ridge_prob: 0.2
+  # Lags (kept samples) used for the ESS; 0 = all, until the autocorrelation dies out (2027-01-01). The earlier 200
+  # overstated the ESS of chains that move slowly along a trade-off (roughly 30-fold for the worst wb3 cases).
+  ess_max_lag: 0
   mean_active_sources: 6.0
   ## Bayesian standard errors. false: se is the posterior SD of the single fit (fixed 20000 observations), too narrow.
   ## true: a second fit on the same sources, with genome_length_cm observations, gives the se (weights unchanged; doubles the Bayesian run time)
