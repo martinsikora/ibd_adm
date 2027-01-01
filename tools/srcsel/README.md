@@ -204,7 +204,7 @@ of every pool source at that floor is one row of p = 1 for its source (group `so
 member and was not fitted (`--source-members skip`) is shown as a source; a fitted one keeps its fit. `pop_id` is the
 individual's palette population. At the chain root, `runs.tsv` (label, table; one per floor, old to young) and
 `sample_map.tsv` (all individuals, oldest first) complete the inputs of ibd_adm's
-`workflow/scripts/mixmodel_browser/make_mixmodel_browser.py`:
+`tools/mixmodel_browser/make_mixmodel_browser.py`:
 
     args=(); while IFS=$'\t' read -r l t; do args+=(--run "$l" "$t"); done < <(tail -n +2 CHAIN/runs.tsv)
     make_mixmodel_browser.py "${args[@]}" --color-file config/panels/PANEL/color_map.tsv \
