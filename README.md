@@ -272,6 +272,8 @@ workflow/
   Snakefile
   rules/*.smk                    # the 7 pipeline stages
   scripts/{python,r,awk}/        # step implementations
+tools/
+  srcsel/                        # source selection on palettes, run outside the workflow (see its README)
 docs/
   CONFIGURATION.md               # full per-knob reference
   DIAGNOSTICS.md                 # how to read the estimates and diagnostics
@@ -281,6 +283,14 @@ results/                         # all outputs generated
 
 Files marked **[EXAMPLE]** belong to the example dataset or show the required format.
 Replace them with your data (see [Supplying real data](#supplying-real-data)).
+
+---
+
+## Tools outside the workflow
+
+[`tools/srcsel/`](tools/srcsel/README.md) selects a small set of mixture sources from many candidates
+by best-subset search on the held-out score of the mixture model, using the panel's aggregation
+tables. Use it to explore source panels before writing a `mixture_<set>.tsv`.
 
 ---
 
