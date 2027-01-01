@@ -26,7 +26,10 @@ in separate files whose names end in the scale. Two estimators are available:
   jackknife standard error.
 - `bayesian`: a SOURCEFIND-style MCMC with a Dirichlet prior on the weights, an
   optional Poisson prior on the number of active sources (`mixture.mean_active_sources`),
-  and a search over which sources are active.
+  and a search over which sources are active. The search starts from each target's NNLS
+  fit and picks at most `max_active_sources` sources for the sampler; swap-out moves can
+  still replace them during sampling. Swap and ridge moves let the chains move between
+  sources that can stand in for each other (see [Sampler diagnostics](#sampler-diagnostics-bayesian-only)).
 
 Two things follow from this and matter for every number below.
 
@@ -158,6 +161,12 @@ These columns are `NA` for NNLS rows.
 | `ess_min`, `ess_median` | Effective sample size per source, summed over chains, then the minimum and median over sources. |
 | `rhat_median`, `rhat_max` | Gelman-Rubin statistic per source across chains, then the median and maximum. Needs `mcmc_chains` of 2 or more; `NA` with one chain. |
 | `n_keep`, `n_chains` | Posterior draws kept in total, and number of chains. |
+| `swap_accept_rate` | Acceptance of swap moves (exchange the weights of an active and another selected source), averaged over chains. Only when `mcmc_swap_prob > 0`. |
+| `swap_out_accept_rate`, `sources_visited_n` | Acceptance of swap-out moves (replace a selected source by one outside the search's pick), and the number of sources that ever held weight. Only when `mcmc_swap_out_prob > 0` and the search picked fewer than all sources. |
+| `ridge_accept_rate` | Acceptance of ridge moves (steps along the directions in which source weights moved together during burn-in; the step size is tuned towards 0.234). Only when `mcmc_ridge_prob > 0`. Near 0 when no sources trade off, which costs nothing. |
+
+The move types run in one chain: at each step a swap-out, swap or ridge move is tried with its probability,
+otherwise a local pair move (`local_move_prob`) or a global Dirichlet move. `accept_rate` counts all of them.
 
 Reading them:
 
@@ -174,9 +183,28 @@ Reading them:
   Look at `ess_median` for the sources that matter, and at the sources with non-negligible
   `p`. As a general rule of thumb, a few hundred effective draws are enough for a stable
   posterior mean; this is a convention, not a threshold tuned for this pipeline.
+  With `ess_max_lag: 0` (the default) the ESS follows the autocorrelation until it dies
+  out. Fits with the earlier setting (`200` kept draws) cut it off early and could
+  overstate the ESS of slowly moving chains many-fold, so ESS values from older fits are
+  not comparable.
+- **Ridges.** When two or three sources can stand in for each other (their mixture
+  reproduces a third), the posterior is a long, flat ridge: the total over the group is
+  well determined, the split is not. Signs are a large `se` on several sources at once, a
+  low ESS and chains whose means differ along the ridge while `res_norm` is the same. The
+  ridge move (`mcmc_ridge_prob`) speeds this up, but chains can still rest at a ridge end
+  where one source is at zero, because the sparse prior favours exact zeros. Report the
+  group total, or treat the split as uncertain.
 - **What to do about poor sampling.** More iterations (`mcmc_iter`), more chains, a longer
   burn-in, or fewer sources. Persistent disagreement between chains with a well-fitted
   residual can mean several nearly equivalent source combinations.
+- **Tracing a fit.** For a few targets, `mixmodel_ibd.R --trace_dir DIR` (not exposed in
+  the workflow) writes per target: the active-search steps and the source it picked
+  (`*.search_steps.tsv.gz`, `*.search_shares.tsv.gz`, `*.search_pick.tsv`), every chain's
+  state every 100 steps including burn-in (`*.mcmc_trace.tsv.gz`: log posterior,
+  log likelihood, number of active sources, proposal scale, all source weights),
+  acceptance per move type per 1000 steps (`*.mcmc_blocks.tsv.gz`), accepted swaps that
+  moved weight (`*.mcmc_events.tsv.gz`) and a per-source summary (`*.mcmc_summary.tsv`).
+  The fit itself is the same with and without tracing.
 
 
 ## Source R flags

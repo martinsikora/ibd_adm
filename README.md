@@ -79,9 +79,13 @@ mixture of **source**-population profiles. Two estimators are available
 
 - **`nnls`**: non-negative least squares (`lsei::pnnls`) with per-chromosome
   block-jackknife standard errors.
-- **`bayesian`**: a SOURCEFIND-style MCMC with a Dirichlet proposal, adaptive
-  proposal scaling and an active-source search (spike-and-slab over the source
-  palette). It reports acceptance rate, ESS and R-hat.
+- **`bayesian`**: a SOURCEFIND-style MCMC with a Dirichlet prior on the weights and an
+  active-source search (spike-and-slab over the source palette), started from each
+  target's NNLS fit. Besides local and Dirichlet moves, the sampler swaps weight between
+  sources, exchanges sources with those left out of the search's pick, and steps along
+  the directions in which sources trade weight (learned during burn-in), so chains move
+  between near-equivalent source combinations. It reports acceptance rates, ESS and R-hat
+  (see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md#sampler-diagnostics-bayesian-only)).
 
 `mixture.palette_scale` sets how palettes are scaled before fitting, separately for each estimator. With `raw` (default), the sources are mean per-individual palettes in cM, the target is fitted up to a free scale, and the weights are normalized afterwards. `raw` re-estimates proportions without the bias of the `normalized` scale, but **only for sources of comparable total sharing: a single low-sharing source can take any weight** (see [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md#palette-scale)). With `normalized`, each palette is divided by its total, so it holds the proportion of an individual's IBD shared with each donor population; a source that carries more total IBD per individual is then slightly over-credited, which can bias the estimates. The setting is a string (every method that is run) or a mapping with one scale or a list of both per method, for example `palette_scale: {nnls: [raw, normalized], bayesian: raw}`; each (method, scale) pair is a separate fit, and the scale is always part of the file names (`mixmodel_nnls_raw.tsv`, `mixmodel_bayesian_normalized.tsv`, ...). Results made with older versions can be renamed without refitting, see [docs/CONFIGURATION.md](docs/CONFIGURATION.md#adopting-results-made-before-the-scale-was-in-the-file-names).
 
@@ -274,6 +278,7 @@ workflow/
   scripts/{python,r,awk}/        # step implementations
 tools/
   srcsel/                        # source selection on palettes, run outside the workflow (see its README)
+  mixmodel_browser/              # interactive barplot browser of mixmodel tables (see its README)
 docs/
   CONFIGURATION.md               # full per-knob reference
   DIAGNOSTICS.md                 # how to read the estimates and diagnostics
@@ -291,6 +296,9 @@ Replace them with your data (see [Supplying real data](#supplying-real-data)).
 [`tools/srcsel/`](tools/srcsel/README.md) selects a small set of mixture sources from many candidates
 by best-subset search on the held-out score of the mixture model, using the panel's aggregation
 tables. Use it to explore source panels before writing a `mixture_<set>.tsv`.
+
+[`tools/mixmodel_browser/`](tools/mixmodel_browser/README.md) turns one or more mixmodel tables (from the
+workflow or from srcsel chains) into an interactive barplot browser: one HTML file, or a folder to host.
 
 ---
 
