@@ -444,6 +444,9 @@ MIX_ADAPT_BURNIN_FRAC = float(config.get("mixture", {}).get("adapt_burnin_frac",
 MIX_ADAPT_INTERVAL = int(config.get("mixture", {}).get("adapt_interval", 200))
 MIX_ADAPT_TARGET_ACCEPT = float(config.get("mixture", {}).get("adapt_target_accept", 0.01))
 MIX_LOCAL_MOVE_PROB = float(config.get("mixture", {}).get("local_move_prob", 1.0))
+## swap moves in the main MCMC: within the selected sources, and with sources outside them (see config.yml)
+MIX_MCMC_SWAP_PROB = float(config.get("mixture", {}).get("mcmc_swap_prob", 0.1))
+MIX_MCMC_SWAP_OUT_PROB = float(config.get("mixture", {}).get("mcmc_swap_out_prob", 0.1))
 MIX_MEAN_ACTIVE_SOURCES = float(config.get("mixture", {}).get("mean_active_sources", 6.0))
 MIX_ACTIVE_EPS = float(config.get("mixture", {}).get("active_eps", 1e-4))
 MIX_HYBRID_ACTIVE_SEARCH = int(config.get("mixture", {}).get("hybrid_active_search", 1))
@@ -511,10 +514,16 @@ if MIX_TWO_STAGE_SE and MIX_GENOME_LENGTH_CM <= 0:
 MIX_SE_GENOME_LENGTH_CM = MIX_GENOME_LENGTH_CM if MIX_TWO_STAGE_SE else 0.0
 MIX_MAX_ACTIVE_SOURCES = int(config.get("mixture", {}).get("max_active_sources", 0))
 MIX_ACTIVE_SEARCH_SLOTS = int(config.get("mixture", {}).get("active_search_slots", 200))
-MIX_ACTIVE_SEARCH_ITER = int(config.get("mixture", {}).get("active_search_iter", 1500))
+MIX_ACTIVE_SEARCH_ITER = int(config.get("mixture", {}).get("active_search_iter", 10000))
 MIX_ACTIVE_SEARCH_BURNIN = int(config.get("mixture", {}).get("active_search_burnin", 500))
 MIX_ACTIVE_SEARCH_THIN = int(config.get("mixture", {}).get("active_search_thin", 10))
 MIX_ACTIVE_SEARCH_JUMP_PROB = float(config.get("mixture", {}).get("active_search_jump_prob", 0.1))
+## where the active-source search starts: "random" (historical) or "nnls" (each target's full-palette NNLS fit,
+## computed inside the Bayesian run; its sources with weight >= active_search_init_min are always kept)
+MIX_ACTIVE_SEARCH_INIT = str(config.get("mixture", {}).get("active_search_init", "nnls"))
+MIX_ACTIVE_SEARCH_INIT_MIN = float(config.get("mixture", {}).get("active_search_init_min", 0.01))
+if MIX_ACTIVE_SEARCH_INIT not in ("random", "nnls"):
+    raise ValueError("config mixture.active_search_init must be random or nnls")
 
 ## Model-fit settings that a panel can override in its panel.yml `mixture:` block.
 ## key: (coercion, global value). Everything else under `mixture` (method, threads,
@@ -535,6 +544,8 @@ _MIX_FIT_KEYS = {
     "adapt_interval": (int, MIX_ADAPT_INTERVAL),
     "adapt_target_accept": (float, MIX_ADAPT_TARGET_ACCEPT),
     "local_move_prob": (float, MIX_LOCAL_MOVE_PROB),
+    "mcmc_swap_prob": (float, MIX_MCMC_SWAP_PROB),
+    "mcmc_swap_out_prob": (float, MIX_MCMC_SWAP_OUT_PROB),
     "mean_active_sources": (float, MIX_MEAN_ACTIVE_SOURCES),
     "active_eps": (float, MIX_ACTIVE_EPS),
     "hybrid_active_search": (int, MIX_HYBRID_ACTIVE_SEARCH),
@@ -546,6 +557,8 @@ _MIX_FIT_KEYS = {
     "active_search_burnin": (int, MIX_ACTIVE_SEARCH_BURNIN),
     "active_search_thin": (int, MIX_ACTIVE_SEARCH_THIN),
     "active_search_jump_prob": (float, MIX_ACTIVE_SEARCH_JUMP_PROB),
+    "active_search_init": (str, MIX_ACTIVE_SEARCH_INIT),
+    "active_search_init_min": (float, MIX_ACTIVE_SEARCH_INIT_MIN),
 }
 _MIX_FIT_CACHE = {}
 
@@ -567,6 +580,11 @@ def mix_fit(panel):
             out["palette_scale"] = MIX_PALETTE_SCALE
         out["palette_scale"] = parse_palette_scale(out["palette_scale"], f"{where}: mixture")
         check_cv_scales(out["cv"], out["palette_scale"], f"{where}: mixture")
+        if out["active_search_init"] not in ("random", "nnls"):
+            raise ValueError(f"{where}: mixture.active_search_init must be random or nnls")
+        if not (0 <= out["mcmc_swap_prob"] and 0 <= out["mcmc_swap_out_prob"]
+                and out["mcmc_swap_prob"] + out["mcmc_swap_out_prob"] < 1):
+            raise ValueError(f"{where}: mixture.mcmc_swap_prob and mcmc_swap_out_prob must be >= 0 with sum < 1")
         if out["two_stage_se"] and out["genome_length_cm"] <= 0:
             raise ValueError(f"{where}: mixture.genome_length_cm must be > 0 when two_stage_se is true")
         out["se_genome_length_cm"] = out["genome_length_cm"] if out["two_stage_se"] else 0.0

@@ -248,6 +248,17 @@ mixture:
   adapt_interval: 200
   adapt_target_accept: 0.01
   local_move_prob: 1.0
+  # Swap moves in the main MCMC (2026-12-30). mcmc_swap_prob: share of steps that exchange the weights of an active source
+  # and another of the selected sources, so a chain can jump between near-substitutable sources in one step. Tested on
+  # Danish (338 targets) and influx (817 targets) 1250-BP slices: targets with R-hat > 1.1 26% -> 3% and 62% -> 23%,
+  # seed-vs-seed TVD median 0.050 -> 0.029 and 0.098 -> 0.070, same runtime and fit. 0 reproduces earlier fits.
+  # mcmc_swap_out_prob: share of steps that replace a selected source by one outside the max_active_sources picked by
+  # the active search (only when the mixture has more sources than that), so the selected set is sampled too (with a
+  # set-count correction that keeps the prior on the active sources as with a fixed set). Tested 2026-12-31 on the
+  # Danish 1250-BP slice (62 sources) against a fit on all 62 sources: TVD to it median/p90 0.085/0.29 (swap only)
+  # -> 0.050/0.11, seed-vs-seed p90 0.19 -> 0.07; about +15-25% runtime. Default since 2026-12-31; 0 = fixed set.
+  mcmc_swap_prob: 0.1
+  mcmc_swap_out_prob: 0.1
   mean_active_sources: 6.0
   ## Bayesian standard errors. false: se is the posterior SD of the single fit (fixed 20000 observations), too narrow.
   ## true: a second fit on the same sources, with genome_length_cm observations, gives the se (weights unchanged; doubles the Bayesian run time)
@@ -268,10 +279,19 @@ mixture:
   ## cv runs on the NNLS fit with normalized only, so cv needs normalized in the nnls list.
   palette_scale: raw
   active_search_slots: 200
-  active_search_iter: 1500
+  # 2026-12-30: 1500 -> 10000, together with active_search_init nnls (see there); <1% of the MCMC's likelihood evaluations
+  active_search_iter: 10000
   active_search_burnin: 500
   active_search_thin: 10
   active_search_jump_prob: 0.1
+  # Start of the active-source search (used when a mixture has more than max_active_sources sources): random = a
+  # random set (historical); nnls = each target's full-palette NNLS fit, computed inside the Bayesian run, whose
+  # sources with weight >= active_search_init_min are always among the max_active_sources the MCMC sees. Tested
+  # 2026-12-30 on a 62-source Danish slice (338 targets): random/1500 left a mean 0.12 of the NNLS weight outside
+  # the pick and seed-vs-seed TVD p90 0.52; nnls/10000 left 0.006 and p90 0.28, at the same runtime.
+  # Default since 2026-12-30; set random to reproduce earlier fits.
+  active_search_init: nnls
+  active_search_init_min: 0.01
 
 ibd_window_peaks:
   enabled: false

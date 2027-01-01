@@ -196,9 +196,9 @@ mixture:
 
 Allowed keys: `palette_scale`, `seed`, `cv`, `two_stage_se`, `genome_length_cm`, the Bayesian sampler settings (`mcmc_iter`,
 `burnin`, `thin`, `proposal_scale`, `mcmc_chains`, `adapt_burnin_frac`, `adapt_interval`, `adapt_target_accept`,
-`local_move_prob`) and the active-source settings (`mean_active_sources`, `active_eps`, `hybrid_active_search`,
+`local_move_prob`, `mcmc_swap_prob`, `mcmc_swap_out_prob`) and the active-source settings (`mean_active_sources`, `active_eps`, `hybrid_active_search`,
 `max_active_sources`, `active_search_slots`, `active_search_iter`, `active_search_burnin`, `active_search_thin`,
-`active_search_jump_prob`). The other `mixture.*` keys (`method`, `threads`, `marker_file`, the R-flag and diagnostic
+`active_search_jump_prob`, `active_search_init`, `active_search_init_min`). The other `mixture.*` keys (`method`, `threads`, `marker_file`, the R-flag and diagnostic
 thresholds, `auto_*`) decide which outputs exist or how they are summarized and stay global; `panel.yml` rejects them.
 A panel's `palette_scale` (string or mapping, as above) replaces the global value as a whole: a method missing from the
 panel's mapping gets the default `raw`, not the global setting. The target R flags of each fit use the scale of that fit. The same rules apply as for the global keys (for
@@ -279,6 +279,8 @@ Compare models on the same folds, as a paired per-target difference in `ll_test`
 | `mixture.adapt_interval` | `200` | int | Adaptation update interval. |
 | `mixture.adapt_target_accept` | `0.01` | fraction | Target acceptance rate for adaptation. |
 | `mixture.local_move_prob` | `1.0` | prob | Probability of a local (vs global) move. |
+| `mixture.mcmc_swap_prob` | `0.1` | prob | Share of MCMC steps that exchange the weights of an active source and another selected source (jumps between near-substitutable sources). `0` reproduces fits made before 2026-12-30. |
+| `mixture.mcmc_swap_out_prob` | `0.1` | prob | Share of MCMC steps that replace a selected source by one outside the `max_active_sources` picked by the active search, so the selected set is sampled too (with a set-count correction that keeps the prior on the active sources as with a fixed set); only used when a mixture has more sources than that. With it, ESS / R-hat cover every source that was active at some kept sample, and the output gains `swap_out_accept_rate` and `sources_visited_n`. `0` = fixed set. |
 | `mixture.mean_active_sources` | `6.0` | number | Prior mean number of active sources. |
 | `mixture.two_stage_se` | `false` | bool | Bayesian two-stage SE. `false`: `se` is the posterior SD of the single fit, whose likelihood has a fixed 20000 observations; it is too narrow. `true`: a second fit on the same sources, with `mixture.genome_length_cm` observations, gives the `se`; the weights stay those of the fixed fit. Doubles the Bayesian run time. |
 | `mixture.genome_length_cm` | `3500` | number | Length of the genome covered by the IBD data in cM (about 3500 for human autosomes; set it for other species or partial genomes). Used only when `mixture.two_stage_se` is true; it is the number of trials of the likelihood behind the SE, as in SOURCEFIND. |
@@ -287,10 +289,12 @@ Compare models on the same folds, as a paired per-target difference in `ll_test`
 | `mixture.hybrid_active_search` | `1` | 0/1 | Toggle the hybrid active-source search. |
 | `mixture.max_active_sources` | `0` | int | Cap on simultaneously active sources (`0` = unlimited). |
 | `mixture.active_search_slots` | `200` | int | Candidate slots in the active search. |
-| `mixture.active_search_iter` | `1500` | int | Active-search iterations. |
+| `mixture.active_search_iter` | `10000` | int | Active-search iterations. |
 | `mixture.active_search_burnin` | `500` | int | Active-search burn-in. |
 | `mixture.active_search_thin` | `10` | int | Active-search thinning. |
 | `mixture.active_search_jump_prob` | `0.1` | prob | Active-search jump probability. |
+| `mixture.active_search_init` | `nnls` | `random`/`nnls` | Start of the active search: a random set, or each target's full-palette NNLS fit (computed in the Bayesian run), whose sources at or above `active_search_init_min` are always kept. |
+| `mixture.active_search_init_min` | `0.01` | number | NNLS weight from which `active_search_init: nnls` keeps a source. |
 
 ### Auto source selection
 

@@ -231,7 +231,9 @@ select_active_sources_slots <- function(
     thin = 10,
     jump_prob = 0.1,
     n_copies = 20000,
-    raw_scale = FALSE
+    raw_scale = FALSE,
+    init = "random",
+    init_min = 0.01
 ) {
   k <- ncol(source_mat)
   if (k <= 1 || max_active_sources >= k) {
@@ -254,8 +256,24 @@ select_active_sources_slots <- function(
     ll + lp
   }
 
-  active_init <- sample.int(k, size = max_active_sources, replace = FALSE)
-  slots <- sample(active_init, size = num_slots, replace = TRUE)
+  ## init "nnls": start from the full-palette NNLS solution instead of a random set. Sources with NNLS weight >= init_min
+  ## (at most max_active_sources, by weight) are the starting active set, with slots in proportion to their weight, and
+  ## are always kept in the final selection; leftover places are filled by search share, ties broken by NNLS weight.
+  ## With init "random" (default) the search and the selection are unchanged.
+  p_nnls <- rep(0, k)
+  forced <- integer(0)
+  if (identical(init, "nnls")) {
+    p_nnls <- safe_pnnls(source_mat, y, raw = raw_scale)
+    ord_n <- order(-p_nnls)
+    forced <- head(ord_n[p_nnls[ord_n] >= init_min], max_active_sources)
+  }
+  if (length(forced) > 0) {
+    slots <- forced[sample.int(length(forced), size = num_slots, replace = TRUE, prob = p_nnls[forced])]
+    slots[seq_along(forced)] <- forced
+  } else {
+    active_init <- sample.int(k, size = max_active_sources, replace = FALSE)
+    slots <- sample(active_init, size = num_slots, replace = TRUE)
+  }
   ll_prev <- ll_from_slots(slots)
   slots_prev <- slots
   kept <- list()
@@ -312,8 +330,8 @@ select_active_sources_slots <- function(
     kept <- list(p_last)
   }
   p_mean <- colMeans(do.call(rbind, kept))
-  ord <- order(p_mean, decreasing = TRUE)
-  selected <- ord[seq_len(max_active_sources)]
+  ord <- order(-p_mean, -p_nnls)
+  selected <- c(forced, setdiff(ord, forced))[seq_len(max_active_sources)]
   selected[order(selected)]
 }
 
@@ -344,6 +362,10 @@ infer_sourcefind <- function(
     active_search_burnin = 500,
     active_search_thin = 10,
     active_search_jump_prob = 0.1,
+    active_search_init = "random",
+    active_search_init_min = 0.01,
+    swap_prob = 0,
+    swap_out_prob = 0,
     se_n_copies = 0,
     selected_idx_override = NULL
 ) {
@@ -387,7 +409,9 @@ infer_sourcefind <- function(
       thin = active_search_thin,
       jump_prob = active_search_jump_prob,
       n_copies = n_copies,
-      raw_scale = raw_scale
+      raw_scale = raw_scale,
+      init = active_search_init,
+      init_min = active_search_init_min
     )
   }
 
@@ -404,12 +428,28 @@ infer_sourcefind <- function(
     dpois(n_active, lambda = mean_active_sources, log = TRUE)
   }
 
-  log_post <- function(p) {
-    q <- model_pred(source_mat_fit, p, raw_scale)
+  ## swap_out_prob > 0 (and more sources than selected): the set of selected sources is itself sampled. State = (set of
+  ## k_fit sources, their weights); uniform prior over sets. A swap-out step replaces one set member by a source outside
+  ## the set, which takes over its weight; samples are then recorded over all k sources.
+  use_out <- swap_out_prob > 0 && k_fit < k
+  S_cur <- source_mat_fit
+  ## With a uniform prior over sets, a weight vector with n active sources is reachable from choose(k - n, k_fit - n)
+  ## sets, which would act as an extra prior favouring fewer active sources (about (k - n) / (k_fit - n) per source
+  ## dropped). Dividing by that count makes the marginal prior over the active sources and their weights the same as
+  ## with a fixed set. Swap-out steps keep n, so the term only enters moves that change the active count.
+  log_set_count <- function(p) {
+    if (!use_out) {
+      return(0)
+    }
+    n_act <- sum(p > active_eps)
+    -lchoose(k - n_act, k_fit - n_act)
+  }
+  log_post <- function(p, S = S_cur) {
+    q <- model_pred(S, p, raw_scale)
     ll <- n_copies * sum(y * log(pmax(q, 1e-16)))
     lp <- log_ddirichlet(p, alpha_vec)
     la <- log_active_prior(p)
-    ll + lp + la
+    ll + lp + la + log_set_count(p)
   }
 
   p_curr <- rep(1 / k_fit, k_fit)
@@ -427,8 +467,11 @@ infer_sourcefind <- function(
   init_p <- safe_pnnls(source_mat_fit, y, raw = raw_scale)
   chain_samples <- vector("list", n_chains)
   chain_accept <- numeric(n_chains)
-  chain_ess <- matrix(NA_real_, nrow = n_chains, ncol = k_fit)
   chain_prop_final <- numeric(n_chains)
+  chain_swap <- rep(NA_real_, n_chains)
+  chain_swap_out <- rep(NA_real_, n_chains)
+  k_rec <- if (use_out) k else k_fit
+  chain_ess <- matrix(NA_real_, nrow = n_chains, ncol = k_rec)
 
   for (chain_idx in seq_len(n_chains)) {
     p_curr <- if (chain_idx == 1) {
@@ -436,18 +479,60 @@ infer_sourcefind <- function(
     } else {
       rdirichlet(init_p * 200 + 1e-3)
     }
+    sel_cur <- selected_idx
+    S_cur <- source_mat_fit
     lp_curr <- log_post(p_curr)
 
-    samples <- matrix(NA_real_, nrow = n_keep, ncol = k_fit)
+    samples <- matrix(NA_real_, nrow = n_keep, ncol = k_rec)
     keep_i <- 0
     accepted <- 0L
     accepted_block <- 0L
     block_len <- 0L
     proposal_scale_chain <- proposal_scale
+    swap_tried <- 0L
+    swap_acc <- 0L
+    out_tried <- 0L
+    out_acc <- 0L
 
     for (i in seq_len(n_iter)) {
-      do_local_move <- (k_fit > 1) && (runif(1) < local_move_prob)
-      if (do_local_move) {
+      ## swap move (swap_prob > 0): exchange the weights of an active source (p > active_eps) and any other selected
+      ## source. Picking the active one first and the partner uniformly is symmetric (the active count is unchanged), and
+      ## the Dirichlet and active-count priors are invariant to the exchange, so acceptance is the likelihood ratio. It lets
+      ## a chain jump between near-substitutable sources in one step. With swap_prob = 0 no extra random number is drawn,
+      ## so fits are identical to before.
+      ## swap-out step: the member to replace is, with equal chance, a uniform active member or a uniform member; the
+      ## newcomer is uniform among the k - k_fit outside sources. Both choices are symmetric (the active count and the
+      ## weight vector are unchanged), so acceptance is the likelihood ratio.
+      do_out <- use_out && (runif(1) < swap_out_prob)
+      do_swap <- !do_out && (swap_prob > 0) && (k_fit > 1) && (runif(1) < swap_prob)
+      do_local_move <- !do_out && !do_swap && (k_fit > 1) && (runif(1) < local_move_prob)
+      if (do_out) {
+        cand <- seq_len(k_fit)
+        if (runif(1) < 0.5) {
+          act <- which(p_curr > active_eps)
+          if (length(act) > 0) cand <- act
+        }
+        slot <- cand[sample.int(length(cand), size = 1)]
+        outside <- setdiff(seq_len(k), sel_cur)
+        j_new <- outside[sample.int(length(outside), size = 1)]
+        S_prop <- S_cur
+        S_prop[, slot] <- source_mat[, j_new]
+        p_prop <- p_curr
+        lp_prop <- log_post(p_prop, S_prop)
+        log_a <- lp_prop - lp_curr
+        out_tried <- out_tried + 1L
+      } else if (do_swap) {
+        act <- which(p_curr > active_eps)
+        if (length(act) == 0) act <- seq_len(k_fit)
+        i_from <- act[sample.int(length(act), size = 1)]
+        others <- setdiff(seq_len(k_fit), i_from)
+        i_to <- others[sample.int(length(others), size = 1)]
+        p_prop <- p_curr
+        p_prop[c(i_from, i_to)] <- p_curr[c(i_to, i_from)]
+        lp_prop <- log_post(p_prop)
+        log_a <- lp_prop - lp_curr
+        swap_tried <- swap_tried + 1L
+      } else if (do_local_move) {
         pair <- sample.int(k_fit, size = 2, replace = FALSE)
         i_from <- pair[1]
         i_to <- pair[2]
@@ -475,9 +560,15 @@ infer_sourcefind <- function(
         lp_curr <- lp_prop
         accepted <- accepted + 1L
         accepted_step <- TRUE
+        if (do_swap) swap_acc <- swap_acc + 1L
+        if (do_out) {
+          out_acc <- out_acc + 1L
+          S_cur <- S_prop
+          sel_cur[slot] <- j_new
+        }
       }
 
-      if (i <= adapt_phase) {
+      if (i <= adapt_phase && !do_swap && !do_out) {
         block_len <- block_len + 1L
         if (accepted_step) {
           accepted_block <- accepted_block + 1L
@@ -494,33 +585,51 @@ infer_sourcefind <- function(
 
       if (i > burnin && ((i - burnin) %% thin == 0)) {
         keep_i <- keep_i + 1
-        samples[keep_i, ] <- p_curr
+        if (use_out) {
+          row <- numeric(k)
+          row[sel_cur] <- p_curr
+          samples[keep_i, ] <- row
+        } else {
+          samples[keep_i, ] <- p_curr
+        }
       }
     }
 
     chain_samples[[chain_idx]] <- samples
     chain_accept[chain_idx] <- accepted / n_iter
-    chain_ess[chain_idx, ] <- apply(samples, 2, ess_1d)
+    if (use_out) {
+      nz <- which(colSums(samples) > 0)            # sources that were in this chain's set at some kept sample
+      chain_ess[chain_idx, nz] <- apply(samples[, nz, drop = FALSE], 2, ess_1d)
+    } else {
+      chain_ess[chain_idx, ] <- apply(samples, 2, ess_1d)
+    }
     chain_prop_final[chain_idx] <- proposal_scale_chain
+    chain_swap[chain_idx] <- if (swap_tried > 0) swap_acc / swap_tried else NA_real_
+    chain_swap_out[chain_idx] <- if (out_tried > 0) out_acc / out_tried else NA_real_
   }
 
   pooled_samples <- do.call(rbind, chain_samples)
   p_mean_fit <- colMeans(pooled_samples)
   p_sd_fit <- apply(pooled_samples, 2, sd)
-  ess_vec <- colSums(chain_ess, na.rm = TRUE)
+  ## columns the ESS / R-hat summaries use: the selected sources, or with swap-out every source that was active
+  ## (p > active_eps) at some kept sample; sources that only passed through a set at near-zero weight are left out
+  rec_cols <- if (use_out) which(apply(pooled_samples, 2, max) > active_eps) else seq_len(k_fit)
+  rec_idx <- if (use_out) seq_len(k) else selected_idx
+  ess_vec <- colSums(chain_ess, na.rm = TRUE)[rec_cols]
   active_counts <- apply(pooled_samples, 1, function(p) sum(p > active_eps))
-  rhat_vec <- rep(NA_real_, k_fit)
+  rhat_vec <- rep(NA_real_, length(rec_cols))
   if (n_chains > 1) {
-    for (j in seq_len(k_fit)) {
-      rhat_vec[j] <- rhat_1d(sapply(chain_samples, function(s) s[, j]))
+    for (jj in seq_along(rec_cols)) {
+      j <- rec_cols[jj]
+      rhat_vec[jj] <- rhat_1d(sapply(chain_samples, function(s) s[, j]))
     }
   }
   p_mean <- rep(0, k)
   p_sd <- rep(0, k)
-  p_mean[selected_idx] <- p_mean_fit
-  p_sd[selected_idx] <- p_sd_fit
+  p_mean[rec_idx] <- p_mean_fit
+  p_sd[rec_idx] <- p_sd_fit
   p_med <- rep(0, k)
-  p_med[selected_idx] <- apply(pooled_samples, 2, median)
+  p_med[rec_idx] <- apply(pooled_samples, 2, median)
   p_med <- p_med / sum(p_med)                     # posterior median per source, renormalised to sum to 1
   pred <- model_pred(source_mat, p_mean, raw_scale)
   res_norm <- sqrt(mean((pred - y)^2))
@@ -542,7 +651,10 @@ infer_sourcefind <- function(
     selected_sources_n = length(selected_idx),
     n_keep = n_keep * n_chains,
     n_chains = n_chains,
-    proposal_scale_final = median(chain_prop_final)
+    proposal_scale_final = median(chain_prop_final),
+    swap_accept_rate = if (swap_prob > 0) mean(chain_swap, na.rm = TRUE) else NULL,
+    swap_out_accept_rate = if (use_out) mean(chain_swap_out, na.rm = TRUE) else NULL,
+    sources_visited_n = if (use_out) length(rec_cols) else NULL
   )
 }
 
@@ -680,6 +792,24 @@ parser$add_argument("--local_move_prob",
   help = "Probability of local pairwise mass-transfer proposal [default %(default)s]"
 )
 
+parser$add_argument("--mcmc_swap_prob",
+  action = "store",
+  dest = "mcmc_swap_prob",
+  type = "double",
+  default = 0,
+  help = paste("Probability of a swap proposal in the main MCMC: exchange the weights of an active and another selected",
+               "source; 0 = off, the earlier sampler [default %(default)s]")
+)
+
+parser$add_argument("--mcmc_swap_out_prob",
+  action = "store",
+  dest = "mcmc_swap_out_prob",
+  type = "double",
+  default = 0,
+  help = paste("Probability of a swap-out proposal in the main MCMC: replace a selected source by one outside the",
+               "max_active_sources picked by the active search (only with more sources than that); 0 = off [default %(default)s]")
+)
+
 parser$add_argument("--alpha_prior",
   action = "store",
   dest = "alpha_prior",
@@ -794,6 +924,22 @@ parser$add_argument("--active_search_jump_prob",
   help = "Global-jump probability in hybrid active-source search [default %(default)s]"
 )
 
+parser$add_argument("--active_search_init",
+  action = "store",
+  dest = "active_search_init",
+  default = "random",
+  help = paste("Start of the hybrid active-source search: random (a random set) or nnls (the full-palette NNLS",
+               "solution; its sources with weight >= --active_search_init_min are always kept) [default %(default)s]")
+)
+
+parser$add_argument("--active_search_init_min",
+  action = "store",
+  dest = "active_search_init_min",
+  type = "double",
+  default = 0.01,
+  help = "NNLS weight from which a source is kept by --active_search_init nnls [default %(default)s]"
+)
+
 parser$add_argument("--method",
   action = "store",
   dest = "method",
@@ -871,6 +1017,12 @@ if (args$method == "bayesian" && (args$mcmc_chains < 1 || args$adapt_burnin_frac
 }
 if (args$method == "bayesian" && (args$local_move_prob < 0 || args$local_move_prob > 1 || args$active_eps <= 0 || args$mean_active_sources < 0)) {
   stop("For Bayesian mode: require 0 <= local_move_prob <= 1, active_eps > 0, and mean_active_sources >= 0")
+}
+if (args$method == "bayesian" && (args$mcmc_swap_prob < 0 || args$mcmc_swap_out_prob < 0 || args$mcmc_swap_prob + args$mcmc_swap_out_prob >= 1)) {
+  stop("--mcmc_swap_prob and --mcmc_swap_out_prob must be >= 0 with sum < 1")
+}
+if (args$method == "bayesian" && !(args$active_search_init %in% c("random", "nnls"))) {
+  stop("--active_search_init must be random or nnls")
 }
 if (args$method == "bayesian" && (!(args$hybrid_active_search %in% c(0, 1)) || args$max_active_sources < 0 || args$active_search_slots < 2 || args$active_search_iter < 10 || args$active_search_burnin < 0 || args$active_search_thin < 1 || args$active_search_jump_prob < 0 || args$active_search_jump_prob > 1)) {
   stop("For Bayesian mode: require hybrid_active_search in {0,1}, max_active_sources >= 0, active_search_slots >= 2, active_search_iter >= 10, active_search_burnin >= 0, active_search_thin >= 1, and 0 <= active_search_jump_prob <= 1")
@@ -1130,7 +1282,11 @@ cv_bayes_fit <- function(y, S) {
     active_search_iter = args$active_search_iter,
     active_search_burnin = args$active_search_burnin,
     active_search_thin = args$active_search_thin,
-    active_search_jump_prob = args$active_search_jump_prob
+    active_search_jump_prob = args$active_search_jump_prob,
+    active_search_init = args$active_search_init,
+    active_search_init_min = args$active_search_init_min,
+    swap_prob = args$mcmc_swap_prob,
+    swap_out_prob = args$mcmc_swap_out_prob
   )$p
 }
 
@@ -1272,7 +1428,11 @@ if (args$method == "bayesian") {
       active_search_iter = args$active_search_iter,
       active_search_burnin = args$active_search_burnin,
       active_search_thin = args$active_search_thin,
-      active_search_jump_prob = args$active_search_jump_prob
+      active_search_jump_prob = args$active_search_jump_prob,
+    active_search_init = args$active_search_init,
+    active_search_init_min = args$active_search_init_min,
+    swap_prob = args$mcmc_swap_prob,
+    swap_out_prob = args$mcmc_swap_out_prob
     )
 
     tibble(
@@ -1306,7 +1466,10 @@ if (args$method == "bayesian") {
       selected_sources_n = fit$selected_sources_n,
       n_keep = fit$n_keep,
       n_chains = fit$n_chains,
-      proposal_scale_final = fit$proposal_scale_final
+      proposal_scale_final = fit$proposal_scale_final,
+      swap_accept_rate = fit$swap_accept_rate,
+      swap_out_accept_rate = fit$swap_out_accept_rate,
+      sources_visited_n = fit$sources_visited_n
     )
   }, .options = furrr_options(seed = TRUE))
 } else {
@@ -1473,7 +1636,7 @@ p_full <- p_full |>
     by = c("sample_id" = "sample_id")
   ) |>
   mutate(group = "target") |>
-  select(sample_id, label, pop_id, group, source_pop, p, any_of("p_median"), se, res_norm, res_norm_rmse, res_norm_ex_self, self_share, self_is_source, accept_rate, accept_rate_min, accept_rate_max, ess_min, ess_median, rhat_max, rhat_median, active_sources_median, selected_sources_n, n_keep, n_chains, proposal_scale_final)
+  select(sample_id, label, pop_id, group, source_pop, p, any_of("p_median"), se, res_norm, res_norm_rmse, res_norm_ex_self, self_share, self_is_source, accept_rate, accept_rate_min, accept_rate_max, ess_min, ess_median, rhat_max, rhat_median, active_sources_median, selected_sources_n, n_keep, n_chains, proposal_scale_final, any_of(c("swap_accept_rate", "swap_out_accept_rate", "sources_visited_n")))
 
 p_source <- group_map |>
   filter(
