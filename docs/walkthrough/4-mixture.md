@@ -45,9 +45,9 @@ The rows of X_001 in the two tables (`mixmodel_bayesian_raw.tsv`, `mixmodel_nnls
 
 | source_pop | Bayesian p | Bayesian se | NNLS p | NNLS se |
 |---|---|---|---|---|
-| C0 | 0.001 | 0.001 | 0.001 | 0.005 |
-| C4 | 0.380 | 0.006 | 0.395 | 0.035 |
-| C6 | 0.619 | 0.006 | 0.604 | 0.035 |
+| C0 | 0.000 | 0.001 | 0.001 | 0.005 |
+| C4 | 0.380 | 0.007 | 0.395 | 0.035 |
+| C6 | 0.619 | 0.007 | 0.604 | 0.035 |
 
 `p` is the weight of the source and `se` its standard error (NNLS: jackknife over chromosomes; Bayesian: posterior). Weights sum
 to 1 for a target. The same rows carry the residual of the fit (0.060 on the RMSE scale for both estimators) and
